@@ -1,0 +1,518 @@
+import 'dart:math' as math;
+
+import '../combat/weapons.dart';
+import '../config/difficulty.dart';
+import '../core/angles.dart';
+import '../core/geometry.dart';
+import '../core/v2.dart';
+import '../entities/character.dart';
+import '../entities/shots.dart';
+import '../events.dart';
+import '../input.dart';
+import '../world/map_data.dart';
+import '../world/movement.dart';
+import 'mission_stats.dart';
+import 'player_sim.dart';
+
+/// Where a fighter hides, and where they step out to shoot from.
+class CoverSpot {
+  const CoverSpot(this.cover, this.peek);
+
+  final V2 cover, peek;
+}
+
+enum CoverState { hide, peek, aim, shoot }
+
+/// A robber or an allied officer in the standoff: hides behind cover, steps out to a
+/// peek spot, aims, fires a burst and ducks back. Fields of the web game's `makeChar`
+/// that `updateRobber` and `updateCop` use.
+class CoverFighter extends Character {
+  CoverFighter(super.type, super.team, super.x, super.y, super.hp,
+      {required this.spot, required this.t, super.anim});
+
+  CoverSpot spot;
+  CoverState state = CoverState.hide;
+
+  /// Countdown for the current state.
+  double t;
+  int shots = 0;
+  Character? target;
+}
+
+/// A car driving along one lane of the street between the two sides.
+class TrafficCar {
+  TrafficCar(this.key, this.lane, this.x, this.y, this.dir, this.base, this.len, this.wid) : speed = base;
+
+  final String key;
+  final int lane;
+  double x;
+  final double y;
+
+  /// +1 drives east, -1 west.
+  final int dir;
+
+  /// Cruising speed, current speed, and seconds until it may honk again.
+  final double base;
+  double speed, horn = 0;
+
+  /// Length and width in px.
+  final double len, wid;
+
+  /// Its body this step; blocks people and bullets.
+  Box rect = const Box(0, 0, 0, 0);
+}
+
+/// The standoff street from assets/maps/standoff.json: the static obstacles plus the
+/// road, lanes, parked cars, cover spots and the traffic list.
+class StandoffLayout {
+  StandoffLayout.fromJson(Map<String, dynamic> j)
+      : map = MapData.fromJson(j),
+        roadTop = _n((j['road'] as List)[0]),
+        roadBottom = _n((j['road'] as List)[1]),
+        lanes = [for (final l in j['lanes'] as List) (y: _n(l[0]), dir: (l[1] as num).toInt())],
+        parked = [for (final p in j['parked'] as List) (key: p[0] as String, x: _n(p[1]), y: _n(p[2]), ang: _n(p[3]))],
+        robberSpots = [for (final s in j['robberSpots'] as List) _spot(s as List)],
+        copSpots = [for (final s in j['copSpots'] as List) _spot(s as List)],
+        traffic = [
+          for (final t in j['traffic'] as List) (key: t[0] as String, lane: (t[1] as num).toInt(), x: _n(t[2]), speed: _n(t[3])),
+        ],
+        carSizes = {
+          for (final e in (j['carSizes'] as Map<String, dynamic>).entries) e.key: (w: _n(e.value[0]), h: _n(e.value[1])),
+        };
+
+  final MapData map;
+  final double roadTop, roadBottom;
+  final List<({double y, int dir})> lanes;
+  final List<({String key, double x, double y, double ang})> parked;
+  final List<CoverSpot> robberSpots, copSpots;
+  final List<({String key, int lane, double x, double speed})> traffic;
+
+  /// Car sprite sizes in px, unscaled.
+  final Map<String, ({double w, double h})> carSizes;
+
+  static double _n(Object? v) => (v as num).toDouble();
+  static CoverSpot _spot(List s) => CoverSpot(V2(_n(s[0]), _n(s[1])), V2(_n(s[2]), _n(s[3])));
+}
+
+/// Scene 1, the standoff outside Grayhaven Savings: four robbers fire from cover by the
+/// bank's front while you and two officers hold the car park across a live street.
+/// Port of the web game's `newGame`, `updateRobber`, `updateCop`, `update`, `damage`
+/// and `endGame`.
+class StandoffSim extends PlayerSim {
+  StandoffSim(this.layout, {super.difficulty, super.firearm, super.seed}) {
+    player = Character('police', Team.cop, 640, 664, 100, anim: rng.next() * 3)..isPlayer = true;
+    final rs = layout.robberSpots;
+    for (var i = 0; i < rs.length; i++) {
+      final r = CoverFighter('robber', Team.robber, rs[i].cover.x, rs[i].cover.y, 3,
+          spot: rs[i], t: rand(1, 2.5) + i * 0.6, anim: rng.next() * 3);
+      armCriminal(r);
+      robbers.add(r);
+    }
+    for (final s in layout.copSpots) {
+      cops.add(CoverFighter('police', Team.cop, s.cover.x, s.cover.y, 10, spot: s, t: rand(2, 4), anim: rng.next() * 3));
+    }
+    for (final d in layout.traffic) {
+      final lane = layout.lanes[d.lane], size = layout.carSizes[d.key]!;
+      cars.add(TrafficCar(d.key, d.lane, d.x, lane.y, lane.dir, d.speed, size.h * carScale, size.w * carScale));
+    }
+  }
+
+  /// Loads the street from its decoded JSON (assets/maps/standoff.json).
+  factory StandoffSim.fromJson(
+    Map<String, dynamic> json, {
+    Difficulty difficulty = Difficulty.mid,
+    Firearm firearm = Firearm.pistol,
+    int? seed,
+  }) =>
+      StandoffSim(StandoffLayout.fromJson(json), difficulty: difficulty, firearm: firearm, seed: seed);
+
+  /// Scale of car sprites, which sets their size on the road.
+  static const double carScale = 0.9;
+
+  final StandoffLayout layout;
+  final List<CoverFighter> robbers = [];
+
+  /// Allied officers behind the two police cars.
+  final List<CoverFighter> cops = [];
+  final List<TrafficCar> cars = [];
+
+  /// Your bullets stopped by a passing car.
+  int carBlocks = 0;
+
+  MapData get map => layout.map;
+  int get takenAlive => robbers.where((r) => r.out && !r.dead).length;
+  int get killed => robbers.where((r) => r.dead).length;
+
+  @override
+  double get endDelay => 0.9;
+
+  /// Everyone on foot, for traffic and bullets.
+  Iterable<Character> get people sync* {
+    yield player;
+    yield* robbers;
+    yield* cops;
+  }
+
+  /// Pushes [ch] out of the static obstacles and keeps them on the plaza. Port of `collideStatic`.
+  void collide(Character ch) => collideBoxes(ch, map.solids, 14, 130, map.width - 14, map.height - 12);
+
+  /// Nothing static in the way. Port of `clearShot`.
+  bool clearShot(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, map.solids);
+
+  /// Out of cover and shootable: stepped out to aim or shoot, or the player north of the cars.
+  bool exposed(Character ch) {
+    if (ch.out) return false;
+    if (ch is CoverFighter) return ch.state == CoverState.aim || ch.state == CoverState.shoot;
+    return ch.isPlayer && ch.y < 640;
+  }
+
+  /// Damage from a bullet ([from] is who fired), a car or a baton. Port of `damage`.
+  void damage(Character ch, double dmg, Character? from, {bool lethal = true}) {
+    if (ch.out) return;
+    ch
+      ..hp -= dmg
+      ..hitT = 0.18;
+    if (ch.isPlayer) {
+      ch.lastHit = time;
+      sfx(Sfx.hit);
+    }
+    if (from != null && from.isPlayer) hits++;
+    if (ch is CoverFighter && ch.team == Team.robber && ch.state != CoverState.hide) {
+      ch
+        ..state = CoverState.hide
+        ..aiming = false
+        ..t = rand(1.2, 2.4);
+    }
+    if (ch.hp > 0) return;
+    ch
+      ..hp = 0
+      ..out = true
+      ..aiming = false
+      ..moving = false;
+    if (ch.team == Team.robber && lethal) {
+      killPerson(ch);
+      toast('Robber shot dead', 1.6);
+    } else if (ch.team == Team.robber) {
+      ch.ang = math.pi;
+      sfx(Sfx.arrest);
+      toast('Robber taken in alive', 1.6);
+    } else if (!ch.isPlayer) {
+      toast('Officer down: hold the line', 1.8);
+    }
+  }
+
+  @override
+  void step(double dt) {
+    time += dt;
+    final p = player;
+    for (final c in people) {
+      c.tickTimers(dt);
+    }
+    if (!p.out) _stepPlayer(dt);
+    for (final r in robbers) {
+      _robber(r, dt);
+    }
+    for (final c in cops) {
+      _cop(c, dt);
+    }
+    _traffic(dt);
+    stepBullets(dt, _bullet);
+    stepEffects(dt);
+    if (!over) {
+      if (robbers.every((r) => r.out)) {
+        _end(true);
+      } else if (p.out) {
+        _end(false);
+      }
+    }
+    input.clearOneShots();
+  }
+
+  void _stepPlayer(double dt) {
+    final p = player;
+    handleWeaponInput();
+    if (steerPlayer(p, input, 165, dt, collide) && p.cool <= 0) useWeapon(p);
+    batonTick(p, robbers, (t) {
+      t.stun = math.max(t.stun, 1.3);
+      damage(t, t.maxhp / 2, null, lethal: false);
+    }, dt);
+    // cuff a stunned robber by reaching them
+    for (final r in robbers) {
+      if (!r.out && r.stun > 0 && r.distTo(p) < p.r + r.r + 6) {
+        damage(r, r.hp, null, lethal: false);
+        toast('Robber cuffed', 1.5);
+      }
+    }
+    heal(p, dt, k: 1.2);
+  }
+
+  void _robber(CoverFighter r, double dt) {
+    if (r.out) return;
+    if (r.stun > 0) {
+      r
+        ..stun -= dt
+        ..aiming = false
+        ..moving = false;
+      if (r.state == CoverState.shoot || r.state == CoverState.aim) {
+        r
+          ..state = CoverState.hide
+          ..t = rand(1.5, 2.5);
+      }
+      return;
+    }
+    final peekers = robbers.where((o) => o != r && !o.out && o.state != CoverState.hide).length;
+    // surrender: officers close enough with eyes on them (you flanking the cover counts most)
+    final watchers = [
+      for (final c in people)
+        if (c.team == Team.cop && !c.out && c.distTo(r) < 380 && clearShot(c, r)) c,
+    ];
+    final allies = robbers.where((o) => o != r && !o.out).length;
+    if (pressureTick(r, dt, watchers, allies)) {
+      r
+        ..out = true
+        ..aiming = false
+        ..moving = false
+        ..ang = angTo(r.x, r.y, player.x, player.y);
+      sfx(Sfx.arrest);
+      toast('Robber threw down the gun and surrendered', 1.8);
+      return;
+    }
+    final maxPeek = difficulty.coord ? 3 : 2;
+    switch (r.state) {
+      case CoverState.hide:
+        r.aiming = false;
+        moveToward(r, r.spot.cover.x, r.spot.cover.y, 120, dt, collide);
+        if (!r.moving) r.ang = math.pi;
+        r.t -= dt;
+        if (r.t <= 0) {
+          if (peekers < maxPeek) {
+            r.state = CoverState.peek;
+          } else {
+            r.t = rand(0.6, 1.2);
+          }
+        } else if (difficulty.coord &&
+            peekers > 0 &&
+            r.t < 1.2 &&
+            robbers.any((o) => o != r && !o.out && o.state == CoverState.peek)) {
+          // on Hard they pop up together for a volley
+          r.t = 0;
+        }
+      case CoverState.peek:
+        if (moveToward(r, r.spot.peek.x, r.spot.peek.y, 130, dt, collide)) {
+          final vis = [
+            for (final c in people)
+              if (c.team == Team.cop && !c.out && clearShot(r, c)) c,
+          ];
+          r
+            ..target = vis.isNotEmpty ? vis[(rng.next() * vis.length).floor()] : player
+            ..state = CoverState.aim
+            ..t = crimAim(r, 0.8);
+        }
+      case CoverState.aim:
+        final tg = r.target!;
+        r
+          ..aiming = true
+          ..moving = false
+          ..ang = angTo(r.x, r.y, tg.x, tg.y)
+          ..t -= dt;
+        if (r.t <= 0) {
+          r
+            ..state = CoverState.shoot
+            ..shots = r.gun!.burst
+            ..t = 0;
+        }
+      case CoverState.shoot:
+        if (r.target!.out) r.target = player;
+        final tg = r.target!;
+        r
+          ..ang = angTo(r.x, r.y, tg.x, tg.y)
+          ..t -= dt;
+        if (r.t <= 0 && r.shots > 0) {
+          crimFire(r, r.ang, -0.02);
+          r
+            ..shots -= 1
+            ..t = r.gun!.cycle;
+        }
+        if (r.shots == 0 && r.t <= 0) {
+          r
+            ..state = CoverState.hide
+            ..aiming = false
+            ..t = rand(1.6, 3.4) * difficulty.react;
+          if (rng.next() < 0.3) {
+            // swap spot with a free one
+            final free = [
+              for (final s in layout.robberSpots)
+                if (!robbers.any((o) => o.spot == s && !o.out)) s,
+            ];
+            if (free.isNotEmpty) r.spot = free[(rng.next() * free.length).floor()];
+          }
+        }
+    }
+  }
+
+  void _cop(CoverFighter c, double dt) {
+    if (c.out) return;
+    final hasTargets = robbers.any((r) => exposed(r) && clearShot(c.spot.peek, r));
+    switch (c.state) {
+      case CoverState.hide:
+        c.aiming = false;
+        moveToward(c, c.spot.cover.x, c.spot.cover.y, 110, dt, collide);
+        if (!c.moving) c.ang = 0;
+        c.t -= dt;
+        if (c.t <= 0 && hasTargets) {
+          c.state = CoverState.peek;
+        } else if (c.t <= 0) {
+          c.t = rand(0.4, 0.8);
+        }
+      case CoverState.peek:
+        if (moveToward(c, c.spot.peek.x, c.spot.peek.y, 120, dt, collide)) {
+          final vis = [
+            for (final r in robbers)
+              if (!r.out && clearShot(c, r)) r,
+          ];
+          if (vis.isEmpty) {
+            c
+              ..state = CoverState.hide
+              ..t = rand(1, 2);
+            break;
+          }
+          c
+            ..target = vis[(rng.next() * vis.length).floor()]
+            ..state = CoverState.shoot
+            ..shots = 2
+            ..t = 0.4;
+        }
+      case CoverState.aim:
+        break; // officers go straight from peeking to shooting
+      case CoverState.shoot:
+        c
+          ..aiming = true
+          ..moving = false;
+        final tg = c.target!;
+        if (tg.out) {
+          c
+            ..state = CoverState.hide
+            ..t = rand(1.5, 3);
+          break;
+        }
+        c
+          ..ang = angTo(c.x, c.y, tg.x, tg.y)
+          ..t -= dt;
+        if (c.t <= 0 && c.shots > 0) {
+          fire(c, c.ang, exposed(tg) ? 0.12 : 0.2, 1);
+          c
+            ..shots -= 1
+            ..t = 0.45;
+        }
+        if (c.shots == 0 && c.t <= 0) {
+          c
+            ..state = CoverState.hide
+            ..aiming = false
+            ..t = rand(2.2, 4.2);
+        }
+    }
+  }
+
+  /// Cars slow for anyone in the road and for the car ahead, honk when stopped, wrap
+  /// around at the edges, and shove people aside (hurting you if moving fast).
+  void _traffic(double dt) {
+    final w = map.width;
+    for (final car in cars) {
+      final front = car.x + car.dir * car.len / 2;
+      var blocked = false;
+      for (final ch in people) {
+        if ((ch.y - car.y).abs() < car.wid / 2 + 16) {
+          final ahead = (ch.x - front) * car.dir;
+          if (ahead > -10 && ahead < 70) blocked = true;
+        }
+      }
+      for (final o in cars) {
+        if (o != car && o.lane == car.lane) {
+          final gap = (o.x - car.x) * car.dir - (o.len + car.len) / 2;
+          if (gap > -5 && gap < 26) blocked = true;
+        }
+      }
+      final target = blocked ? 0.0 : car.base;
+      car.speed += (target - car.speed).clamp(-420 * dt, 160 * dt);
+      if (blocked && car.speed < 5 && car.horn <= 0) {
+        car.horn = rand(2.5, 4);
+        sfx(Sfx.ping);
+      }
+      car
+        ..horn -= dt
+        ..x += car.dir * car.speed * dt;
+      if (car.dir > 0 && car.x - car.len / 2 > w + 30) car.x = -car.len / 2 - rand(30, 160);
+      if (car.dir < 0 && car.x + car.len / 2 < -30) car.x = w + car.len / 2 + rand(30, 160);
+      car.rect = Box(car.x - car.len / 2, car.y - car.wid / 2, car.len, car.wid);
+      for (final ch in people) {
+        if (circleRectPush(ch, ch.r, car.rect)) {
+          if (car.speed > 40 && ch.isPlayer && ch.hitT <= 0) damage(ch, 12, null);
+          collide(ch);
+        }
+      }
+    }
+  }
+
+  /// One bullet sub-step: off the map, into cover, into a passing car, or into someone.
+  bool _bullet(Bullet b) {
+    if (b.x < -20 || b.x > map.width + 20 || b.y < -20 || b.y > map.height + 20) return true;
+    for (final s in map.solids) {
+      if (pointInRect(b.x, b.y, s)) {
+        spark(b.x, b.y);
+        return true;
+      }
+    }
+    for (final c in cars) {
+      if (pointInRect(b.x, b.y, c.rect)) {
+        spark(b.x, b.y, color: SparkColors.car);
+        if (b.team == Team.cop && b.owner.isPlayer) carBlocks++;
+        return true;
+      }
+    }
+    for (final ch in people) {
+      if (ch.team == b.team || ch.out) continue;
+      final dx = ch.x - b.x, dy = ch.y - b.y;
+      if (dx * dx + dy * dy >= (ch.r + 1) * (ch.r + 1)) continue;
+      if (b.kind == ShotKind.taser) {
+        ch
+          ..stun = 3
+          ..hitT = 0.18;
+        hits++;
+        spark(b.x, b.y, color: SparkColors.taser, n: 8);
+        sfx(Sfx.zap);
+        toast('Tased! Run over and cuff them', 1.5);
+      } else {
+        damage(ch, b.dmg, b.owner);
+        spark(b.x, b.y, color: SparkColors.hit, n: 5);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  void _end(bool win) {
+    over = true;
+    final n = robbers.length, dead = killed;
+    result = MissionStats(
+      result: win ? MissionResult.win : MissionResult.down,
+      time: time,
+      takenAlive: takenAlive,
+      killed: dead,
+      shots: shots,
+      hits: hits,
+      eyebrow: win ? 'STANDOFF OVER' : 'OFFICER DOWN',
+      title: !win
+          ? 'You were taken out'
+          : dead > 0
+              ? 'Standoff over: ${n - dead} taken alive, $dead dead. The rest of the crew is fleeing!'
+              : 'All robbers in custody. The rest of the crew is fleeing!',
+      rows: [
+        ('Time', '${time.floor()}s'),
+        ('Taken alive', '$takenAlive / $n'),
+        ('Killed', '$dead'),
+        ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),
+        ('Shots blocked by cars', '$carBlocks'),
+      ],
+    );
+  }
+}

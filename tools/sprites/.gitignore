@@ -1,0 +1,6 @@
+_out/
+_tmp/
+_unused/
+_scratch_out/
+_scratch_tmp/
+__pycache__/

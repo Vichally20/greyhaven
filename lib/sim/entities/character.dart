@@ -1,0 +1,101 @@
+import 'dart:math' as math;
+
+import '../combat/weapons.dart';
+import '../core/v2.dart';
+
+/// Which side someone is on. Bullets never hit their own team.
+enum Team { cop, robber, civ, hostage }
+
+/// Anyone on foot: the player, officers, criminals, hostages and commuters.
+///
+/// It extends [V2] so collision helpers push it directly, as the web game passes its
+/// character objects to `circleRectPush`. Mission-specific state lives in subclasses
+/// or in the mission; this holds what the shared systems read and write.
+class Character extends V2 {
+  Character(this.type, this.team, super.x, super.y, this.hp, {this.anim = 0})
+      : maxhp = hp,
+        ang = team == Team.robber ? math.pi : 0;
+
+  /// Sprite set: police, swat, robber, gunman, civ1...
+  String type;
+  Team team;
+
+  /// Facing; 0 = north, clockwise.
+  double ang;
+
+  double hp, maxhp;
+
+  /// Body radius in px.
+  double r = 14;
+
+  /// Walk-cycle clock.
+  double anim;
+
+  bool isPlayer = false;
+  bool moving = false, aiming = false;
+
+  /// Seconds left showing the muzzle flash frame.
+  double fireT = 0;
+
+  /// Seconds until this person can fire again.
+  double cool = 0;
+
+  /// Seconds left of the hit flash.
+  double hitT = 0;
+
+  /// Seconds left stunned (taser, baton, flashbang).
+  double stun = 0;
+
+  /// Baton swing: seconds left, and whether this swing already landed.
+  double swingT = 0;
+  bool hitDone = true;
+
+  /// Out of the fight: dead, taken in, or (for the player) down.
+  bool out = false;
+  bool dead = false, surrendered = false, cuffed = false;
+
+  /// A chase runner who got away; skipped by the baton like [out].
+  bool escaped = false;
+
+  /// 'dead' or 'dead_2'; picked when killed.
+  String? deadPose;
+
+  /// Waypoints from A*, walked by [followPath]-style movers.
+  List<V2>? path;
+
+  // ---- criminals (see armCriminal)
+  CrimGun? gun;
+  double bloodlust = 0;
+
+  /// Countdown to the next surrender check (twice a second).
+  double pressT = 0;
+
+  /// Last surrender pressure, for the "?" marker.
+  double wavering = 0;
+
+  /// Has spotted the player (shows the red bar on fighters).
+  bool alert = false;
+
+  // ---- the player
+  Weapon weapon = Weapon.gun;
+
+  /// Game time of the last hit taken; healing waits 3 s after it.
+  double lastHit = -10;
+
+  /// Game time of the last gun shot, for bloom decay.
+  double? lastShotT;
+
+  /// Extra spread built up by holding the trigger.
+  double bloom = 0;
+
+  /// Sprite frame for a dead body.
+  String get deadKey => '$type/${deadPose ?? 'dead'}';
+
+  /// Ticks the timers every character has; call once per step before any AI.
+  void tickTimers(double dt) {
+    anim += dt;
+    fireT = math.max(0, fireT - dt);
+    hitT = math.max(0, hitT - dt);
+    cool = math.max(0, cool - dt);
+  }
+}

@@ -1,0 +1,1468 @@
+import 'dart:math' as math;
+
+import '../ai/crew_robber.dart' show Tactic;
+import '../combat/combat_sim.dart';
+import '../combat/weapons.dart';
+import '../config/difficulty.dart';
+import '../core/angles.dart';
+import '../core/follow_cam.dart';
+import '../core/geometry.dart';
+import '../core/v2.dart';
+import '../entities/character.dart';
+import '../entities/shots.dart';
+import '../events.dart';
+import '../input.dart';
+import '../world/map_data.dart';
+import '../world/movement.dart';
+import '../world/nav_grid.dart';
+import 'mission_stats.dart';
+import 'player_sim.dart';
+
+double _n(Object? v) => (v as num).toDouble();
+Box _box(List b) => Box(_n(b[0]), _n(b[1]), _n(b[2]), _n(b[3]));
+
+/// A room on a raid floor; its floor material sets how it is drawn.
+class RaidRoom extends Box {
+  const RaidRoom(super.x, super.y, super.w, super.h, this.kind);
+
+  /// tile, concrete, carpet, wood or stairs.
+  final String kind;
+}
+
+/// A door in a corridor wall. Closed, it blocks movement, shots and sight.
+class RaidDoor extends Box {
+  RaidDoor(super.x, super.y, super.w, super.h, this.cx, this.side, this.room);
+
+  /// Centre x, and which side of the corridor its room is on (-1 above, 1 below).
+  final double cx;
+  final int side;
+  final RaidRoom? room;
+  bool open = false;
+}
+
+/// A wall; on the docks most walls are shipping containers with a [color] ('#c47a2a').
+class RaidWall extends Box {
+  const RaidWall(super.x, super.y, super.w, super.h, [this.color]);
+
+  final String? color;
+}
+
+/// Furniture, plus the sprite [key] of a parked truck on the docks.
+class RaidProp extends Furniture {
+  const RaidProp(super.x, super.y, super.w, super.h, super.type, super.tall, [this.key]);
+
+  final String? key;
+}
+
+enum SuspectMode { guard, patrol, combat }
+
+/// Where a Hard-mode suspect waits with gun up, covering their room's door.
+class HoldSpot {
+  const HoldSpot(this.x, this.y, this.door);
+
+  final double x, y;
+  final RaidDoor door;
+}
+
+/// An armed suspect: guards a spot or patrols until they see the team, then fights.
+/// The boss is Rico Valdez in the raid and Dutch Kovač on the docks.
+class Suspect extends Character {
+  Suspect(double x, double y, double hp, {required this.idx, required this.mode, required this.look, required this.seed, this.wps, this.boss = false, this.name, this.dutch = false, super.anim})
+      : home = V2(x, y),
+        baseLook = look,
+        super('robber', Team.robber, x, y, hp) {
+    ang = look;
+  }
+
+  final int idx;
+  SuspectMode mode;
+  final bool boss, dutch;
+  final String? name;
+  final V2 home;
+  final double baseLook, seed;
+  double look;
+
+  /// Patrol waypoints and the one being walked to.
+  final List<V2>? wps;
+  int wp = 0;
+
+  int shots = 3;
+  double shotT = 0, aimT = 0.6, strafeT = 0, strafeA = 0, repathT = 0, seeT = 0;
+  V2? lastKnown;
+  double intelT = -99;
+  Tactic? tactic;
+
+  /// Stunned by a flashbang or taser: may give up when it wears off.
+  bool flashed = false, tased = false;
+
+  /// Hard mode: the door-covering spot, worked out once.
+  bool holdChecked = false;
+  HoldSpot? holdSpot;
+
+  // ---- Dutch Kovač
+  bool fleeing = false, gone = false;
+  double alertT = 0;
+
+  /// Neither surrendered nor dead.
+  bool get live => !surrendered && !dead;
+
+  /// First name, for the radio.
+  String get first => name?.split(' ').first ?? '';
+}
+
+enum SquadOrder { follow, hold }
+
+enum TaskKind { stack, entry, cuff }
+
+/// What a squad mate is busy with: a breach position, entering a room, or cuffing someone.
+class SquadTask {
+  SquadTask.stack(this.at)
+      : kind = TaskKind.stack,
+        who = null;
+  SquadTask.entry(this.at, this.hold, this.delay)
+      : kind = TaskKind.entry,
+        who = null;
+  SquadTask.cuff(this.who)
+      : kind = TaskKind.cuff,
+        at = null;
+
+  final TaskKind kind;
+  final V2? at;
+  final Suspect? who;
+  double hold = 0, delay = 0;
+}
+
+/// One of the three officers of Bravo team.
+class SquadMate extends Character {
+  SquadMate(this.name, this.slot, double x, double y, {super.anim}) : super('swat', Team.cop, x, y, 100) {
+    ang = math.pi / 2;
+  }
+
+  final String name;
+  final int slot;
+  SquadOrder order = SquadOrder.follow;
+  SquadTask? task;
+  V2? holdAt;
+  double repathT = 0, shotT = 0, aimT = 0.35, reviveT = 0, cuffT = 0;
+  int shots = 3;
+
+  /// Which floor they are on.
+  int floor = 0;
+
+  /// Shot down: seconds left before they bleed out, unless you stand by them.
+  bool downed = false;
+  double bleed = 0;
+
+  /// Surname, for the radio and the HUD.
+  String get short => name.split(' ')[1];
+}
+
+enum CivState { kneel, flee, safe, dead }
+
+/// A hostage kneeling where the suspects left them; free them by walking up.
+class RaidCiv extends Character {
+  RaidCiv(String type, double x, double y, {super.anim}) : super(type, Team.civ, x, y, 1) {
+    ang = math.pi;
+  }
+
+  CivState state = CivState.kneel;
+}
+
+/// One floor (or the docks yard): walls, doors, rooms, furniture, its people and its nav grid.
+class RaidFloor {
+  RaidFloor.fromJson(Map<String, dynamic> j, this.i, this.width, this.height)
+      : name = j['name'] as String,
+        walls = [
+          for (final w in j['walls'] as List) RaidWall(_n(w[0]), _n(w[1]), _n(w[2]), _n(w[3]), w.length > 4 ? w[4] as String : null),
+        ],
+        rooms = [for (final r in j['rooms'] as List) RaidRoom(_n(r[0]), _n(r[1]), _n(r[2]), _n(r[3]), r[4] as String)],
+        furn = [
+          for (final f in j['furniture'] as List)
+            RaidProp(_n(f[0]), _n(f[1]), _n(f[2]), _n(f[3]), f[4] as String, f[5] as bool, f.length > 6 ? f[6] as String : null),
+        ],
+        enemies = j['enemies'] as List,
+        civSpots = [for (final c in j['civs'] as List) V2(_n(c[0]), _n(c[1]))] {
+    doors.addAll([
+      for (final d in j['doors'] as List)
+        RaidDoor(_n(d[0]), _n(d[1]), _n(d[2]), _n(d[3]), _n(d[4]), (d[5] as num).toInt(), (d[6] as num) < 0 ? null : rooms[(d[6] as num).toInt()]),
+    ]);
+    refresh();
+  }
+
+  final int i;
+  final String name;
+  final double width, height;
+  final List<RaidWall> walls;
+  final List<RaidDoor> doors = [];
+  final List<RaidRoom> rooms;
+  final List<RaidProp> furn;
+
+  /// The exported spawn specs: enemies [x, y, mode, look or waypoints], hostage spots.
+  final List enemies;
+  final List<V2> civSpots;
+
+  final List<Suspect> people = [];
+  final List<RaidCiv> civs = [];
+
+  /// A gunshot below alerts this floor; it goes to combat when you arrive.
+  bool alerted = false, visited = false;
+
+  late List<Box> solids, vision;
+  late NavGrid nav;
+
+  /// Rebuilds the solids, sight blockers and nav grid after a door opens. Port of `refreshFloor`.
+  void refresh() {
+    final closed = doors.where((d) => !d.open);
+    solids = [...walls, ...furn, ...closed];
+    vision = [...walls, ...furn.where((f) => f.tall), ...closed];
+    nav = NavGrid.build(width, height, solids);
+  }
+
+  /// The room containing (x, y), or null in the corridor.
+  RaidRoom? roomAt(double x, double y) {
+    for (final r in rooms) {
+      if (x > r.x && x < r.right && y > r.y && y < r.bottom) return r;
+    }
+    return null;
+  }
+
+  /// A walkable spot at least 30 px from the edges. Port of `rFreeXY`.
+  bool freeXY(double x, double y) => x > 30 && y > 30 && x < width - 30 && y < height - 30 && nav.freeAt(x, y);
+}
+
+enum BreachPhase { stack, go }
+
+/// A breach in progress: the team stacks on the door, then flashes the room and goes in.
+class Breach {
+  Breach(this.door);
+
+  final RaidDoor door;
+  double t = 0;
+  BreachPhase phase = BreachPhase.stack;
+}
+
+/// The white-out over a flashed room.
+class RoomFlash {
+  RoomFlash(this.room, this.t);
+
+  final Box room;
+  double t;
+}
+
+enum RaidKind { raid, docks }
+
+/// What the door / stairs panel offers.
+enum RaidPanel { door, stairs }
+
+/// Scene 5, the raid: SWAT clears a three-storey building with Bravo team (Hale, Diaz,
+/// Kim): stack on a door and breach with a flashbang, kick it, or open it quietly; take the
+/// stairs between floors; free hostages; revive downed teammates. Scene 6, Ash Bay docks,
+/// runs on the same engine: one yard of containers, and Dutch Kovač runs for the launch
+/// once things go wrong. Port of the web game's `raidNew`, `squadStep`, `enemyStep`,
+/// `dutchStep`, `raidUpdate` and `raidEnd`.
+class RaidSim extends PlayerSim {
+  RaidSim._(this.kind, this.floors, this.width, this.height, {required this.exit, this.stair, this.arrive, this.boat, this.squadNames = const [], this.corTop = 400, this.corBot = 500, super.difficulty, super.firearm, super.seed})
+      : cam = FollowCam(0, 0) {
+    final docks = kind == RaidKind.docks;
+    for (final f in floors) {
+      for (var k = 0; k < f.enemies.length; k++) {
+        final s = f.enemies[k] as List;
+        final mode = s[2] as String, boss = mode == 'boss', patrol = mode == 'patrol';
+        final e = Suspect(
+          _n(s[0]),
+          _n(s[1]),
+          boss ? 8 : 4,
+          idx: k,
+          mode: patrol ? SuspectMode.patrol : SuspectMode.guard,
+          look: patrol ? math.pi / 2 : _n(s[3]),
+          seed: k * 1.7 + f.i,
+          wps: patrol ? [for (final w in s[3] as List) V2(_n(w[0]), _n(w[1]))] : null,
+          boss: boss,
+          name: boss ? (docks ? 'Dutch Kovač' : 'Rico Valdez') : null,
+          dutch: docks && boss,
+          anim: rng.next() * 3,
+        );
+        armCriminal(e, boss ? CrimGun.rifle : null);
+        f.people.add(e);
+      }
+      const types = ['civ1', 'civ2', 'civ3', 'civ5'];
+      for (var k = 0; k < f.civSpots.length; k++) {
+        f.civs.add(RaidCiv(types[(f.i + k) % 4], f.civSpots[k].x, f.civSpots[k].y, anim: rng.next() * 3));
+      }
+    }
+    if (docks) {
+      final d = floors[0].people.firstWhere((e) => e.dutch);
+      d
+        ..hp = 6
+        ..maxhp = 6
+        ..bloodlust = math.min(d.bloodlust, 0.45);
+    }
+    player = Character('swat', Team.cop, docks ? 190 : 70, docks ? 1320 : 450, 100, anim: rng.next() * 3)
+      ..isPlayer = true
+      ..ang = docks ? 0 : math.pi / 2;
+    for (var k = 0; k < squadNames.length; k++) {
+      squad.add(SquadMate(squadNames[k], k, docks ? 150 + k * 30.0 : 40, docks ? 1360 : 420 + k * 22.0, anim: rng.next() * 3));
+    }
+    floors[0].visited = true;
+    toast(docks ? "Hale: Bravo on you. Kovač is at the trucks on the north quay. Don't let him reach the launch" : 'Hale: Bravo on you. Stack on any door and call the breach', 3.2);
+  }
+
+  /// The raid building from assets/maps/raid.json.
+  factory RaidSim.raid(Map<String, dynamic> j, {Difficulty difficulty = Difficulty.mid, Firearm firearm = Firearm.pistol, int? seed}) {
+    final w = _n(j['width']), h = _n(j['height']);
+    final st = j['stair'] as List;
+    final stair = _box(st);
+    return RaidSim._(
+      RaidKind.raid,
+      [for (var i = 0; i < (j['floors'] as List).length; i++) RaidFloor.fromJson(j['floors'][i] as Map<String, dynamic>, i, w, h)],
+      w,
+      h,
+      exit: V2(stair.x + 80, stair.y + 150),
+      stair: stair,
+      arrive: V2(_n(st[4]), _n(st[5])),
+      squadNames: (j['squad'] as List).cast<String>(),
+      corTop: _n(j['corTop']),
+      corBot: _n(j['corBot']),
+      difficulty: difficulty,
+      firearm: firearm,
+      seed: seed,
+    );
+  }
+
+  /// Ash Bay docks from assets/maps/docks.json. The squad names come from the raid.
+  factory RaidSim.docks(Map<String, dynamic> j, {List<String> squad = const ['Lt. Hale', 'Ofc. Diaz', 'Ofc. Kim'], Difficulty difficulty = Difficulty.mid, Firearm firearm = Firearm.pistol, int? seed}) {
+    final w = _n(j['width']), h = _n(j['height']);
+    return RaidSim._(
+      RaidKind.docks,
+      [RaidFloor.fromJson(j['floor'] as Map<String, dynamic>, 0, w, h)],
+      w,
+      h,
+      exit: V2(_n(j['exit'][0]), _n(j['exit'][1])),
+      boat: V2(_n(j['boat'][0]), _n(j['boat'][1])),
+      squadNames: squad,
+      difficulty: difficulty,
+      firearm: firearm,
+      seed: seed,
+    );
+  }
+
+  final RaidKind kind;
+  bool get docks => kind == RaidKind.docks;
+  final List<RaidFloor> floors;
+  final double width, height, corTop, corBot;
+
+  /// Where freed hostages walk to (the stairwell, or Gate 3).
+  final V2 exit;
+
+  /// The raid's stairwell and where you arrive on a new floor.
+  final Box? stair;
+  final V2? arrive;
+
+  /// The docks' launch gangway: Kovač escapes if he reaches it.
+  final V2? boat;
+
+  final List<String> squadNames;
+  final List<SquadMate> squad = [];
+  final FollowCam cam;
+
+  /// The floor you are on.
+  int cur = 0;
+
+  /// Stairs fade: seconds in, and the floor being moved to.
+  double fade = 0;
+  int? fadeTo;
+
+  Breach? breach;
+  final List<RoomFlash> flash = [];
+
+  int rescued = 0, downs = 0, lost = 0;
+  bool dutchGone = false;
+  final Set<String> _roomClearSaid = {};
+
+  /// The door / stairs panel to show, if any.
+  RaidPanel? panel;
+
+  /// Why the mission was lost: 'civ', 'dutch' or empty.
+  String endReason = '';
+
+  @override
+  double get endDelay => 1.1;
+
+  RaidFloor get floor => floors[cur];
+  Iterable<Suspect> get allEnemies => floors.expand((f) => f.people);
+  Iterable<RaidCiv> get allCivs => floors.expand((f) => f.civs);
+  List<SquadMate> get activeSquad => [for (final s in squad) if (!s.downed && s.floor == cur) s];
+  int get leftInBuilding => allEnemies.where((e) => !e.cuffed && !e.dead).length;
+
+  Suspect? get dutch {
+    for (final e in allEnemies) {
+      if (e.dutch) return e;
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ world helpers
+
+  void collide(Character ch) => collideBoxes(ch, floor.solids, 24, 24, width - 24, height - 24);
+  bool sees(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, floor.vision);
+  bool shotClear(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, floor.solids);
+  List<V2> path(double sx, double sy, double tx, double ty) => floor.nav.findPath(sx, sy, tx, ty, reach: 6, maxIter: 6000);
+  bool walk(Character ch, double speed, double dt) => followPath(ch, speed, dt, collide);
+  void radio(String text, [double t = 1.8]) => toast(text, t);
+
+  double aimLead(double base) {
+    final p = player;
+    if (p.aiming && p.weapon == Weapon.gun && firearm.scope) return 330;
+    return p.aiming ? base : 40;
+  }
+
+  String get _place => docks ? 'on the docks' : 'in the building';
+  String get _secure => docks ? 'Docks secure!' : 'Building secure!';
+
+  // ------------------------------------------------------------------ orders
+
+  /// Everyone up follows you (F).
+  void orderFollow() {
+    for (final s in squad) {
+      if (s.downed) continue;
+      s
+        ..order = SquadOrder.follow
+        ..task = null
+        ..path = null;
+    }
+    radio('Hale: On you.');
+    sfx(Sfx.ping);
+  }
+
+  /// Everyone on this floor holds where they stand (H).
+  void orderHold() {
+    for (final s in squad) {
+      if (s.downed || s.floor != cur) continue;
+      s
+        ..order = SquadOrder.hold
+        ..task = null
+        ..holdAt = V2(s.x, s.y)
+        ..path = null;
+    }
+    radio('Hale: Holding here.');
+    sfx(Sfx.ping);
+  }
+
+  /// The closed door within 70 px of you.
+  RaidDoor? nearDoor() {
+    final p = player;
+    RaidDoor? best;
+    var bd = 70.0;
+    for (final d in floor.doors) {
+      if (d.open) continue;
+      final dx = p.x - d.cx, dy = p.y - (d.y + d.h / 2), dd = math.sqrt(dx * dx + dy * dy);
+      if (dd < bd) {
+        bd = dd;
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  bool inStairs() {
+    final s = stair, p = player;
+    return s != null && p.x > s.x && p.x < s.right && p.y > s.y && p.y < s.bottom;
+  }
+
+  void openDoor(RaidDoor d, {bool kick = false}) {
+    final f = floor;
+    d.open = true;
+    f.refresh();
+    for (final e in f.people) {
+      e.path = null;
+    }
+    for (final s in squad) {
+      s.path = null;
+    }
+    if (kick) {
+      sfx(Sfx.crash);
+      spark(d.cx, d.y + 10, color: 0xFFC9A26A, n: 10);
+      for (final e in f.people) {
+        if (e.live && d.room != null && f.roomAt(e.x, e.y) == d.room) {
+          e
+            ..alert = true
+            ..mode = SuspectMode.combat
+            ..lastKnown = V2(d.cx, d.y + d.h / 2);
+          final dx = e.x - d.cx, dy = e.y - d.y;
+          if (math.sqrt(dx * dx + dy * dy) < 110) e.stun = 1;
+        }
+      }
+    } else {
+      sfx(Sfx.ping);
+    }
+  }
+
+  /// Kick the nearest door in (K): loud, startles the room.
+  void kickDoor() {
+    final d = nearDoor();
+    if (d == null) return;
+    openDoor(d, kick: true);
+    loudNoise();
+  }
+
+  /// Open the nearest door quietly (E).
+  void openQuiet() {
+    final d = nearDoor();
+    if (d != null) openDoor(d);
+  }
+
+  bool _coordReady(Suspect e) {
+    final h = e.holdSpot;
+    if (!difficulty.coord || h == null) return false;
+    final dx = e.x - h.x, dy = e.y - h.y;
+    return math.sqrt(dx * dx + dy * dy) < 14;
+  }
+
+  void _flashRoom(RaidDoor d) {
+    final f = floor, r = d.room;
+    if (r == null) return;
+    flash.add(RoomFlash(r, 0.6));
+    sfx(Sfx.crash);
+    sfx(Sfx.zap);
+    for (final e in f.people) {
+      if (!e.live || f.roomAt(e.x, e.y) != r) continue;
+      e
+        ..tactic = null
+        ..alert = true
+        ..mode = SuspectMode.combat
+        ..lastKnown = V2(d.cx, d.y);
+      // Hard: someone already covering the door may have looked away from the bang
+      if (_coordReady(e) && rng.next() < 0.45) {
+        e
+          ..stun = 0.6
+          ..flashed = false
+          ..aimT = 0.3;
+      } else {
+        e
+          ..stun = difficulty.flash
+          ..flashed = true;
+      }
+    }
+  }
+
+  /// Breach the nearest door (B): the team stacks up, then flashbangs the room and goes in.
+  void startBreach() {
+    final d = nearDoor();
+    if (d == null) return;
+    final team = activeSquad;
+    if (team.isEmpty) {
+      openDoor(d, kick: true);
+      _flashRoom(d);
+      radio('No team with you, so you flashed it yourself');
+      return;
+    }
+    final cy = d.side < 0 ? corTop + 26 : corBot - 26;
+    final spots = [V2(d.cx - 56, cy), V2(d.cx + 56, cy), V2(d.cx - 96, cy)];
+    breach = Breach(d);
+    for (var k = 0; k < team.length; k++) {
+      final s = team[k];
+      s
+        ..task = SquadTask.stack(spots[k])
+        ..path = path(s.x, s.y, spots[k].x, spots[k].y);
+    }
+    radio('Hale: Stacking up. Flashbang ready', 2);
+  }
+
+  void _breachUpdate(double dt) {
+    final b = breach;
+    if (b == null) return;
+    b.t += dt;
+    final team = [
+      for (final s in activeSquad)
+        if (s.task != null && (s.task!.kind == TaskKind.stack || s.task!.kind == TaskKind.entry)) s,
+    ];
+    if (b.phase == BreachPhase.stack) {
+      final ready = team.every((s) => s.distTo(s.task!.at!) < 20);
+      if (ready || b.t > 5) {
+        b.phase = BreachPhase.go;
+        openDoor(b.door);
+        _flashRoom(b.door);
+        radio('Hale: Flashbang out! Go, go!', 1.6);
+        final r = b.door.room;
+        final pts = r == null
+            ? <V2>[]
+            : [
+                V2(r.x + r.w * 0.25, r.y + r.h * 0.5),
+                V2(r.x + r.w * 0.75, r.y + r.h * 0.5),
+                V2(r.x + r.w * 0.5, r.y + r.h * (b.door.side < 0 ? 0.3 : 0.7)),
+              ];
+        final door = V2(b.door.cx, b.door.y);
+        team.sort((a, c) => a.distTo(door).compareTo(c.distTo(door)));
+        for (var k = 0; k < team.length; k++) {
+          final s = team[k];
+          if (pts.isEmpty) {
+            s.task = null;
+            continue;
+          }
+          final at = pts[k % pts.length];
+          s
+            ..task = SquadTask.entry(at, 1.8, k * 0.45)
+            ..path = path(s.x, s.y, at.x, at.y);
+        }
+      }
+    } else if (team.isEmpty || b.t > 12) {
+      breach = null;
+    }
+  }
+
+  /// Takes the stairs ([dir] +1 up, -1 down) with a short fade.
+  void changeFloor(int dir) {
+    final to = cur + dir;
+    if (to < 0 || to >= floors.length || fadeTo != null) return;
+    fadeTo = to;
+    fade = 0;
+    sfx(Sfx.swish);
+  }
+
+  void _arriveFloor(int to) {
+    final from = cur;
+    cur = to;
+    final f = floor, p = player, a = arrive!;
+    p
+      ..x = a.x
+      ..y = a.y
+      ..ang = math.pi;
+    bullets.clear();
+    breach = null;
+    var k = 0;
+    for (final s in squad) {
+      if (s.floor != from || s.order != SquadOrder.follow || s.downed) continue;
+      s
+        ..floor = to
+        ..x = a.x + const [-30.0, 30.0, 0.0][k % 3]
+        ..y = a.y - 40 - (k > 1 ? 40 : 0)
+        ..path = null
+        ..task = null;
+      k++;
+    }
+    if (f.alerted && !f.visited) {
+      for (final e in f.people) {
+        if (e.live) {
+          e
+            ..alert = true
+            ..mode = SuspectMode.combat;
+        }
+      }
+    }
+    f.visited = true;
+    radio('${f.name}${k > 0 ? '. Bravo with you' : '. You are alone up here'}', 1.8);
+  }
+
+  /// A gunshot: wakes the floor above and everyone within earshot.
+  void loudNoise() {
+    if (cur + 1 < floors.length) floors[cur + 1].alerted = true;
+    _alertFloor(player.x, player.y, math.max(640, difficulty.hear));
+  }
+
+  void _alertFloor(double x, double y, double r) {
+    for (final e in floor.people) {
+      if (!e.live) continue;
+      final dx = e.x - x, dy = e.y - y;
+      if (math.sqrt(dx * dx + dy * dy) < r) {
+        e
+          ..alert = true
+          ..mode = SuspectMode.combat;
+        e.lastKnown ??= V2(x, y);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ squad AI
+
+  void _squadStep(SquadMate s, double dt) {
+    final f = floor, p = player;
+    s.tickTimers(dt);
+    if (s.floor != cur) return;
+    if (s.downed) {
+      s
+        ..moving = false
+        ..aiming = false;
+      if (s.dead) return;
+      s.bleed -= dt;
+      if (s.bleed <= 0) {
+        s.dead = true;
+        lost++;
+        radio('Hale: We lost ${s.short}.', 2.4);
+        return;
+      }
+      if (p.distTo(s) < 40 && !p.out) {
+        s.reviveT += dt;
+        if (s.reviveT > 1.6) {
+          s
+            ..downed = false
+            ..hp = 50
+            ..reviveT = 0;
+          radio("${s.name}: I'm up. Thanks.");
+          sfx(Sfx.arrest);
+        }
+      } else {
+        s.reviveT = math.max(0, s.reviveT - dt);
+      }
+      return;
+    }
+    // engage the nearest armed suspect in sight
+    Suspect? tgt;
+    var td = 560.0;
+    for (final e in f.people) {
+      if (!e.live || e.stun > 0) continue;
+      final d = e.distTo(s);
+      if (d < td && sees(s, e)) {
+        td = d;
+        tgt = e;
+      }
+    }
+    if (tgt != null) {
+      s
+        ..aiming = true
+        ..ang = angTo(s.x, s.y, tgt.x, tgt.y);
+      if (shotClear(s, tgt)) {
+        s
+          ..aimT -= dt
+          ..shotT -= dt;
+        if (s.aimT <= 0 && s.shots > 0 && s.shotT <= 0) {
+          fire(s, s.ang, 0.07, 1);
+          s
+            ..shots -= 1
+            ..shotT = 0.16;
+        }
+        if (s.shots <= 0 && s.shotT <= 0) {
+          s
+            ..shots = 3
+            ..aimT = rand(0.5, 0.9);
+        }
+        if (s.task?.kind != TaskKind.entry) {
+          s.moving = false;
+          return;
+        }
+      }
+    } else {
+      s
+        ..aiming = false
+        ..aimT = math.max(s.aimT, 0.35);
+    }
+    // cuff suspects who have given up nearby
+    Suspect? sur;
+    for (final e in f.people) {
+      if (!e.surrendered || e.cuffed || e.dead || e.distTo(s) >= 520) continue;
+      if (!(sees(s, e) || f.roomAt(e.x, e.y) == f.roomAt(s.x, s.y))) continue;
+      if (squad.any((o) => o != s && o.task?.who == e)) continue;
+      if (f.people.any((o) => o != e && o.live && o.alert && sees(o, s))) continue;
+      sur = e;
+      break;
+    }
+    final task = s.task;
+    if (sur != null && tgt == null && (task == null || task.kind == TaskKind.cuff) && breach == null) {
+      if (task == null || task.kind != TaskKind.cuff || task.who != sur) {
+        s
+          ..task = SquadTask.cuff(sur)
+          ..path = path(s.x, s.y, sur.x, sur.y);
+      }
+      if (sur.distTo(s) < 34) {
+        s
+          ..moving = false
+          ..cuffT += dt;
+        if (s.cuffT > 0.8) {
+          cuffSuspect(sur, s.name);
+          s
+            ..task = null
+            ..cuffT = 0;
+        }
+        return;
+      }
+      walk(s, 150, dt);
+      return;
+    }
+    if (s.task?.kind == TaskKind.cuff) s.task = null;
+    // breach tasks
+    final t = s.task;
+    if (t != null && (t.kind == TaskKind.stack || t.kind == TaskKind.entry)) {
+      if (t.delay > 0) {
+        t.delay -= dt;
+        s.moving = false;
+        return;
+      }
+      if (walk(s, t.kind == TaskKind.entry ? 170 : 150, dt)) {
+        s.moving = false;
+        if (t.kind == TaskKind.stack) {
+          final b = breach;
+          s.ang = angTo(s.x, s.y, b != null ? b.door.cx : s.x, b != null ? b.door.y : s.y);
+        } else {
+          t.hold -= dt;
+          s.ang += 1.6 * dt;
+          if (t.hold <= 0) s.task = null;
+        }
+      }
+      return;
+    }
+    // follow in a loose wedge behind you, or hold position
+    double tx, ty;
+    final hold = s.holdAt;
+    if (s.order == SquadOrder.hold && hold != null) {
+      tx = hold.x;
+      ty = hold.y;
+    } else {
+      const backs = [(-34.0, 58.0), (34.0, 58.0), (0.0, 100.0)];
+      final (bx, by) = backs[s.slot];
+      final fx = dirX(p.ang), fy = dirY(p.ang), rx = -fy, ry = fx;
+      tx = p.x - fx * by + rx * bx;
+      ty = p.y - fy * by + ry * bx;
+      if (!f.nav.lineClear(p.x, p.y, tx, ty)) {
+        final back2 = 44 + 40.0 * s.slot;
+        tx = p.x - fx * back2;
+        ty = p.y - fy * back2;
+        if (!f.nav.lineClear(p.x, p.y, tx, ty)) {
+          tx = p.x;
+          ty = p.y;
+        }
+      }
+    }
+    final dx = tx - s.x, dy = ty - s.y, d = math.sqrt(dx * dx + dy * dy);
+    if (d > 30) {
+      s.repathT -= dt;
+      if (s.path == null || s.path!.isEmpty || s.repathT <= 0) {
+        s
+          ..path = path(s.x, s.y, tx, ty)
+          ..repathT = 0.45;
+      }
+      walk(s, d > 70 ? 190 : 150, dt);
+    } else {
+      s.moving = false;
+      if (tgt == null) s.ang += clampTo(wrapAng(p.ang - s.ang), -3 * dt, 3 * dt);
+    }
+  }
+
+  /// [by] cuffs [e] and radios how many are left.
+  void cuffSuspect(Suspect e, String by) {
+    if (e.cuffed) return;
+    e
+      ..cuffed = true
+      ..surrendered = true
+      ..aiming = false;
+    sfx(Sfx.arrest);
+    final left = leftInBuilding;
+    radio('$by: ${e.boss ? '${e.first} is in cuffs!' : 'Suspect cuffed.'} ${left > 0 ? '$left left $_place' : _secure}', 2);
+  }
+
+  // ------------------------------------------------------------------ suspects
+
+  /// Hard: whoever sees you tells everyone in earshot.
+  void _shareIntel(Suspect e, Character tgt) {
+    for (final o in floor.people) {
+      if (o == e || !o.live || o.distTo(e) >= difficulty.hear) continue;
+      o
+        ..alert = true
+        ..lastKnown = V2(tgt.x, tgt.y)
+        ..intelT = time;
+      if (o.mode != SuspectMode.combat) o.mode = SuspectMode.combat;
+    }
+  }
+
+  /// Hard: a spot inside their room covering its door, so a breach walks into raised guns.
+  HoldSpot? _doorHoldSpot(Suspect e, RaidFloor f) {
+    if (e.holdChecked) return e.holdSpot;
+    e.holdChecked = true;
+    final room = f.roomAt(e.home.x, e.home.y);
+    RaidDoor? door;
+    if (room != null) {
+      for (final d in f.doors) {
+        if (d.room == room) {
+          door = d;
+          break;
+        }
+      }
+    }
+    if (room == null || door == null) return null;
+    final inward = -door.side;
+    for (var k = 0; k < 10 && e.holdSpot == null; k++) {
+      final x = clampTo(door.cx + (e.idx % 2 == 1 ? 1 : -1) * rand(40, 120), room.x + 34, room.right - 34);
+      final y = clampTo(door.y + door.h / 2 + inward * rand(130, 200), room.y + 34, room.bottom - 34);
+      if (f.freeXY(x, y) && !f.vision.any((q) => q != door && segRect(x, y, door!.cx, door.y + door.h / 2, q))) {
+        e.holdSpot = HoldSpot(x, y, door);
+      }
+    }
+    return e.holdSpot;
+  }
+
+  void _enemyStep(Suspect e, double dt) {
+    final f = floor, coord = difficulty.coord;
+    e
+      ..anim += dt
+      ..fireT = math.max(0, e.fireT - dt)
+      ..hitT = math.max(0, e.hitT - dt);
+    if (!e.live) {
+      e
+        ..moving = false
+        ..aiming = false;
+      return;
+    }
+    if (e.stun > 0) {
+      e
+        ..stun -= dt
+        ..moving = false
+        ..aiming = false
+        ..tactic = null;
+      if (e.stun <= 0 && (e.flashed || e.tased)) {
+        final k = e.tased ? 0.8 : 1.0;
+        e
+          ..flashed = false
+          ..tased = false;
+        if (rng.next() < stunGiveUpChance(e) * k) giveUp(e);
+      }
+      return;
+    }
+    final cops = <Character>[
+      for (final c in [player, ...activeSquad])
+        if (!c.out && !(c is SquadMate && c.downed)) c,
+    ];
+    final range = e.gun!.range;
+    Character? tgt;
+    var td = 1e9;
+    final seers = <Character>[];
+    for (final c in cops) {
+      final d = c.distTo(e), off = wrapAng(angTo(e.x, e.y, c.x, c.y) - e.look).abs();
+      if (d < range && (e.alert || off < 1.05 || d < 80) && sees(e, c)) {
+        seers.add(c);
+        if (d < td) {
+          td = d;
+          tgt = c;
+        }
+      }
+    }
+    if (tgt != null) {
+      e.seeT += dt;
+      if (!e.alert && e.seeT > (td < 200 ? 0.2 : 0.5) * difficulty.react) {
+        e
+          ..alert = true
+          ..mode = SuspectMode.combat
+          ..aimT = 0.6 * difficulty.react;
+        _alertFloor(e.x, e.y, difficulty.hear);
+      }
+      if (e.alert) {
+        e
+          ..lastKnown = V2(tgt.x, tgt.y)
+          ..intelT = time;
+        if (coord) _shareIntel(e, tgt);
+      }
+      final allies = f.people.where((o) => o != e && o.alert && o.live && !(o.stun > 0) && o.distTo(e) < 420).length;
+      if (e.alert && pressureTick(e, dt, seers, allies)) {
+        giveUp(e);
+        return;
+      }
+    } else {
+      e.seeT = math.max(0, e.seeT - dt);
+    }
+    if (e.dutch && _dutchStep(e, dt)) return;
+    if (e.mode == SuspectMode.guard) {
+      e
+        ..moving = false
+        ..look = e.baseLook + math.sin(time * 0.5 + e.seed) * 0.8
+        ..ang = e.look;
+      return;
+    }
+    if (e.mode == SuspectMode.patrol) {
+      final wps = e.wps!;
+      if (e.path == null || e.path!.isEmpty) {
+        final w = wps[e.wp];
+        e.path = path(e.x, e.y, w.x, w.y);
+      }
+      if (walk(e, 70, dt)) {
+        e
+          ..wp = (e.wp + 1) % wps.length
+          ..path = null;
+      }
+      e.look = e.ang;
+      return;
+    }
+    // a planned move (Hard): flank or fall back, shooting on the move when there is a clear line
+    final tac = e.tactic;
+    if (tac != null) {
+      tac.t -= dt;
+      if (tgt != null && shotClear(e, tgt)) {
+        e
+          ..aiming = true
+          ..ang = angTo(e.x, e.y, tgt.x, tgt.y)
+          ..look = e.ang
+          ..shotT -= dt;
+        if (e.shotT <= 0 && e.shots > 0) {
+          crimFire(e, e.ang, 0.05);
+          e
+            ..shots -= 1
+            ..shotT = e.gun!.cycle * 1.4;
+        }
+        if (e.shots <= 0) {
+          e
+            ..shots = e.gun!.burst
+            ..shotT = 0.6;
+        }
+      } else {
+        e.aiming = false;
+      }
+      if (walk(e, tac.kind == TacticMode.fallback ? 130 : 125, dt) || tac.t <= 0) {
+        e
+          ..tactic = null
+          ..aimT = 0.25;
+      }
+      if (!e.aiming) e.look = e.ang;
+      return;
+    }
+    // combat
+    if (tgt != null) {
+      e
+        ..ang = angTo(e.x, e.y, tgt.x, tgt.y)
+        ..look = e.ang
+        ..aiming = true
+        ..path = null;
+      if (!shotClear(e, tgt)) {
+        e
+          ..aiming = false
+          ..repathT -= dt;
+        if (e.repathT <= 0) {
+          e
+            ..path = path(e.x, e.y, tgt.x, tgt.y)
+            ..repathT = 0.7;
+        }
+        walk(e, 100, dt);
+        return;
+      }
+      if (e.strafeT > 0) {
+        e
+          ..strafeT -= dt
+          ..moving = true
+          ..x += dirX(e.strafeA) * 90 * dt
+          ..y += dirY(e.strafeA) * 90 * dt;
+        collide(e);
+        return;
+      }
+      e
+        ..moving = false
+        ..aimT -= dt
+        ..shotT -= dt;
+      if (e.aimT <= 0 && e.shots > 0 && e.shotT <= 0) {
+        crimFire(e, e.ang);
+        e
+          ..shots -= 1
+          ..shotT = e.gun!.cycle;
+      }
+      if (e.shots <= 0 && e.shotT <= 0) {
+        e
+          ..shots = e.gun!.burst
+          ..aimT = crimAim(e, 1.6)
+          ..strafeT = 0.4
+          ..strafeA = e.ang + (rng.next() < 0.5 ? 1.57 : -1.57);
+        if (coord) {
+          final t = tgt;
+          final mates = [for (final o in f.people) if (o != e && o.alert && o.live && !(o.stun > 0)) o];
+          bool seesFrom(double x, double y, Character c) => !f.vision.any((q) => segRect(x, y, c.x, c.y, q));
+          V2? spot;
+          TacticMode? kind;
+          if (e.hp <= e.maxhp * 0.5 && mates.isNotEmpty) {
+            spot = tacticalSpot(e, t, mates, f.freeXY, seesFrom, TacticMode.fallback);
+            kind = TacticMode.fallback;
+          } else if (mates.any((o) => o.tactic == null && sees(o, t)) &&
+              !mates.any((o) => o.tactic?.kind == TacticMode.flank) &&
+              rng.next() < 0.55) {
+            spot = tacticalSpot(e, t, mates, f.freeXY, seesFrom, TacticMode.flank);
+            kind = TacticMode.flank;
+          }
+          if (spot != null && kind != null) {
+            e
+              ..tactic = Tactic(kind, 5)
+              ..path = path(e.x, e.y, spot.x, spot.y)
+              ..strafeT = 0;
+            if (kind == TacticMode.flank && rng.next() < 0.6) {
+              radio(rng.pick(const ['Suspect: Go around, go around!', 'Suspect: Flank them!', 'Suspect: Hit them from the side!']), 1.3);
+            }
+          }
+        }
+      }
+      return;
+    }
+    e.aiming = false;
+    if (coord) {
+      // Hard: pushers chase fresh sightings, the rest hold their doorway with guns up
+      final lk = e.lastKnown;
+      if (e.idx % 3 == 1 && lk != null && time - e.intelT < 6) {
+        e.repathT -= dt;
+        if (e.path == null || e.repathT <= 0) {
+          e
+            ..path = path(e.x, e.y, lk.x, lk.y)
+            ..repathT = 0.8;
+        }
+        if (walk(e, 110, dt)) e.intelT = -99;
+        e.look = e.ang;
+        return;
+      }
+      final h = _doorHoldSpot(e, f);
+      if (h != null) {
+        final dx = e.x - h.x, dy = e.y - h.y;
+        if (math.sqrt(dx * dx + dy * dy) > 10) {
+          e.repathT -= dt;
+          if (e.path == null || e.repathT <= 0) {
+            e
+              ..path = path(e.x, e.y, h.x, h.y)
+              ..repathT = 1;
+          }
+          walk(e, 110, dt);
+          e.look = e.ang;
+        } else {
+          e
+            ..moving = false
+            ..aiming = true
+            ..ang = angTo(e.x, e.y, h.door.cx, h.door.y + h.door.h / 2) + math.sin(time * 0.7 + e.seed) * 0.12
+            ..look = e.ang
+            ..aimT = math.min(e.aimT, 0.15);
+        }
+        return;
+      }
+    }
+    // hold a defensive spot inside their own room instead of wandering the corridor
+    final home = e.home;
+    if (e.distTo(home) > 12) {
+      e.repathT -= dt;
+      if (e.path == null || e.repathT <= 0) {
+        e
+          ..path = path(e.x, e.y, home.x, home.y)
+          ..repathT = 1;
+      }
+      walk(e, 90, dt);
+    } else {
+      e
+        ..moving = false
+        ..look += 1.4 * dt
+        ..ang = e.look;
+    }
+  }
+
+  /// Dutch Kovač: once things go wrong he runs for the launch. Returns true while running.
+  bool _dutchStep(Suspect e, double dt) {
+    final b = boat!;
+    if (!e.fleeing) {
+      if (!e.alert) return false;
+      e.alertT += dt;
+      final down = allEnemies.where((x) => x != e && (!x.live || x.stun > 0)).length;
+      if (e.alertT > 9 || down >= 3 || e.hp < e.maxhp) {
+        e
+          ..fleeing = true
+          ..tactic = null
+          ..path = path(e.x, e.y, b.x, b.y)
+          ..repathT = 1.5;
+        radio('Overwatch: Kovač is running for the launch on the west quay! Cut him off!', 2.6);
+      }
+      return false;
+    }
+    e
+      ..aiming = false
+      ..repathT -= dt;
+    if (e.path == null || e.path!.isEmpty || e.repathT <= 0) {
+      e
+        ..path = path(e.x, e.y, b.x, b.y)
+        ..repathT = 1.5;
+    }
+    walk(e, 122, dt);
+    e.look = e.ang;
+    if (e.distTo(b) < 34) {
+      dutchGone = true;
+      e
+        ..gone = true
+        ..x = b.x
+        ..y = 100;
+    }
+    return true;
+  }
+
+  void giveUp(Suspect e) {
+    e
+      ..surrendered = true
+      ..aiming = false
+      ..moving = false
+      ..path = null;
+    final m = msg;
+    if (m == null || m.t < 0.5) radio(e.boss ? '${e.first}: Okay! Okay, I give up!' : "Suspect: Don't shoot! I give up!", 1.6);
+  }
+
+  void hurtEnemy(Suspect e, double dmg, {bool lethal = true}) {
+    if (!e.live) return;
+    e
+      ..hp -= dmg
+      ..hitT = 0.18;
+    if (e.hp <= 0 && lethal) {
+      killPerson(e);
+      e.tactic = null;
+      final left = leftInBuilding;
+      radio('${e.boss ? "Hale: ${e.first} is down. He won't get up." : 'Suspect down.'} ${left > 0 ? '$left left $_place' : _secure}', 1.8);
+    } else if (e.hp <= 0) {
+      e.hp = 0.5;
+      giveUp(e);
+    } else if (rng.next() < 0.5) {
+      e
+        ..strafeT = 0.45
+        ..strafeA = e.ang + (rng.next() < 0.5 ? 1.57 : -1.57);
+    }
+  }
+
+  // ------------------------------------------------------------------ update
+
+  @override
+  void step(double dt) {
+    time += dt;
+    final ft = fadeTo;
+    if (ft != null) {
+      fade += dt;
+      if (fade >= 0.35 && cur != ft) _arriveFloor(ft);
+      if (fade >= 0.7) {
+        fadeTo = null;
+        fade = 0;
+      }
+      input.clearOneShots();
+      return;
+    }
+    final p = player, f = floor;
+    p.tickTimers(dt);
+    if (!p.out) {
+      handleWeaponInput();
+      final firing = steerPlayer(p, input, 160, dt, collide, camX: cam.x, camY: cam.y);
+      if (firing && p.cool <= 0) {
+        useWeapon(p);
+        if (p.weapon == Weapon.gun) loudNoise();
+      }
+      batonTick(p, f.people.where((e) => e.live), (c) {
+        final e = c as Suspect;
+        e.stun = math.max(e.stun, 1.3);
+        hurtEnemy(e, 1.5, lethal: false);
+      }, dt);
+      heal(p, dt, k: 0.85);
+      for (final e in f.people) {
+        if (!e.cuffed && !e.dead && (e.surrendered || e.stun > 0) && e.distTo(p) < p.r + e.r + 6) {
+          e.surrendered = true;
+          cuffSuspect(e, 'You');
+        }
+      }
+      for (final c in f.civs) {
+        if (c.state == CivState.kneel && c.distTo(p) < p.r + c.r + 10) {
+          c
+            ..state = CivState.flee
+            ..path = path(c.x, c.y, exit.x, exit.y);
+          radio(docks ? 'Worker freed. Head for Gate 3, you are safe!' : 'Civilian freed. Head down the stairs, you are safe!', 1.8);
+          sfx(Sfx.ping);
+        }
+      }
+    }
+    _breachUpdate(dt);
+    for (final s in squad) {
+      _squadStep(s, dt);
+    }
+    for (final e in f.people) {
+      _enemyStep(e, dt);
+    }
+    for (final c in f.civs) {
+      if (c.state != CivState.flee) continue;
+      c.anim += dt;
+      if (walk(c, 140, dt)) {
+        c.state = CivState.safe;
+        rescued++;
+      }
+    }
+    _separate();
+    stepBullets(dt, _bullet);
+    stepEffects(dt);
+    for (final fl in flash) {
+      fl.t -= dt;
+    }
+    flash.removeWhere((fl) => fl.t <= 0);
+    _roomCallouts();
+    panel = p.out
+        ? null
+        : inStairs()
+            ? RaidPanel.stairs
+            : nearDoor() != null
+                ? RaidPanel.door
+                : null;
+    cam.follow(p.x, p.y, p.ang, aimLead(100), dt, minX: -40, maxX: width + 40 - viewW, minY: -40, maxY: height + 40 - viewH);
+    if (!over) {
+      if (p.out) {
+        _end(false);
+      } else if (dutchGone) {
+        _end(false, 'dutch');
+      } else if (allEnemies.every((e) => e.cuffed || e.dead)) {
+        _end(true);
+      }
+    }
+    input.clearOneShots();
+  }
+
+  /// Bodies keep 30 px apart; you are never pushed, and nobody pushes a teammate who is
+  /// mid-entry.
+  void _separate() {
+    final bodies = <Character>[player, ...activeSquad, ...floor.people];
+    bool entering(Character c) => c is SquadMate && c.task?.kind == TaskKind.entry && !(c.task!.delay > 0);
+    for (var i = 0; i < bodies.length; i++) {
+      for (var j = i + 1; j < bodies.length; j++) {
+        final a = bodies[i], b = bodies[j];
+        if (entering(a) || entering(b)) continue;
+        final dx = b.x - a.x, dy = b.y - a.y, d = math.sqrt(dx * dx + dy * dy);
+        if (d > 0.01 && d < 30) {
+          final push = (30 - d) / 2;
+          if (!a.isPlayer) {
+            a
+              ..x -= dx / d * push
+              ..y -= dy / d * push;
+          }
+          if (!b.isPlayer) {
+            b
+              ..x += dx / d * push
+              ..y += dy / d * push;
+          }
+        }
+      }
+    }
+  }
+
+  bool _bullet(Bullet b) {
+    final f = floor, p = player;
+    for (final s in f.solids) {
+      if (pointInRect(b.x, b.y, s)) {
+        spark(b.x, b.y);
+        return true;
+      }
+    }
+    if (b.team == Team.robber) {
+      for (final c in [p, ...activeSquad]) {
+        if (c.out) continue;
+        final dx = c.x - b.x, dy = c.y - b.y;
+        if (math.sqrt(dx * dx + dy * dy) >= c.r + 1) continue;
+        c
+          ..hp -= b.dmg
+          ..hitT = 0.18;
+        spark(b.x, b.y, color: SparkColors.hit, n: 5);
+        sfx(Sfx.hit);
+        if (c.isPlayer) {
+          c.lastHit = time;
+          if (c.hp <= 0) {
+            c
+              ..hp = 0
+              ..out = true;
+          }
+        } else if (c is SquadMate && c.hp <= 0) {
+          c
+            ..hp = 0
+            ..downed = true
+            ..task = null
+            ..bleed = difficulty.bleedOut;
+          downs++;
+          radio('Officer down! ${c.name} is hit. Get to them within ${c.bleed.round()}s!', 2.4);
+        }
+        return true;
+      }
+      return false;
+    }
+    if (b.owner.isPlayer) {
+      for (final c in f.civs) {
+        if (c.state == CivState.safe || c.dead) continue;
+        final dx = c.x - b.x, dy = c.y - b.y;
+        if (math.sqrt(dx * dx + dy * dy) >= c.r) continue;
+        spark(b.x, b.y, color: SparkColors.hit, n: 4);
+        if (b.kind == ShotKind.taser) {
+          radio('Hale: You tased a civilian! Check your fire!', 1.6);
+          return true;
+        }
+        killPerson(c);
+        c.state = CivState.dead;
+        radio('Hale: Cease fire! You hit a civilian!', 2.2);
+        if (!over) _end(false, 'civ');
+        return true;
+      }
+    }
+    for (final e in f.people) {
+      if (!e.live) continue;
+      final dx = e.x - b.x, dy = e.y - b.y;
+      if (math.sqrt(dx * dx + dy * dy) >= e.r + 1) continue;
+      if (b.owner.isPlayer) hits++;
+      if (!e.alert) {
+        e
+          ..alert = true
+          ..mode = SuspectMode.combat;
+      }
+      if (b.kind == ShotKind.taser) {
+        e
+          ..stun = 3
+          ..tased = true
+          ..tactic = null;
+        spark(b.x, b.y, color: SparkColors.taser, n: 8);
+        sfx(Sfx.zap);
+      } else {
+        spark(b.x, b.y, color: SparkColors.hit, n: 5);
+        hurtEnemy(e, b.dmg);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /// "Room clear!" the first time the team is in a room where everyone is cuffed or dead.
+  void _roomCallouts() {
+    final f = floor;
+    for (var k = 0; k < f.rooms.length; k++) {
+      final r = f.rooms[k], key = '${f.i}:$k';
+      if (r.kind == 'stairs' || _roomClearSaid.contains(key)) continue;
+      final inside = [for (final e in f.people) if (f.roomAt(e.x, e.y) == r) e];
+      final entered = [player, ...activeSquad].any((c) => f.roomAt(c.x, c.y) == r);
+      if (entered && inside.every((e) => e.cuffed || e.dead)) {
+        _roomClearSaid.add(key);
+        if (inside.isNotEmpty) radio(rng.pick(const ['Kim: Room clear!', 'Diaz: Clear!', 'Hale: Room secure.']), 1.4);
+      }
+    }
+  }
+
+  void _end(bool win, [String reason = '']) {
+    over = true;
+    endReason = reason;
+    breach = null;
+    final all = allEnemies.toList(), cuffed = all.where((e) => e.cuffed).length, killed = all.where((e) => e.dead).length;
+    final civs = allCivs.toList(), freed = civs.where((c) => c.state != CivState.kneel && !c.dead).length;
+    final what = docks ? 'Docks' : 'Building';
+    final String title;
+    if (reason == 'dutch') {
+      title = 'Dutch Kovač reached the launch and slipped away';
+    } else if (reason == 'civ') {
+      title = 'A civilian was killed by police fire';
+    } else if (!win) {
+      title = docks ? 'You were taken down on the docks' : 'You were taken down inside the building';
+    } else if (killed == 0 && lost == 0) {
+      title = 'Every suspect taken alive, the whole team walks out';
+    } else {
+      title = '$what secure: $cuffed in cuffs, $killed dead${lost > 0 ? ', $lost officer${lost > 1 ? 's' : ''} lost' : ''}';
+    }
+    final d = dutch;
+    result = MissionStats(
+      result: win
+          ? MissionResult.win
+          : reason == 'civ'
+              ? MissionResult.civilian
+              : reason == 'dutch'
+                  ? MissionResult.escaped
+                  : MissionResult.down,
+      time: time,
+      takenAlive: cuffed,
+      killed: killed,
+      shots: shots,
+      hits: hits,
+      eyebrow: win ? (docks ? 'DOCKS SECURE' : 'BUILDING SECURE') : 'MISSION FAILED',
+      title: title,
+      rows: [
+        ('Difficulty', difficulty.label),
+        ('Time', '${time.floor()}s'),
+        ('Taken alive', '$cuffed / ${all.length}'),
+        ('Killed', '$killed'),
+        ('Civilians freed', '$freed / ${civs.length}'),
+        if (d != null) ('Kovač', d.dead ? 'Dead' : d.cuffed ? 'Arrested' : 'Escaped'),
+        ('Officers lost', '$lost'),
+        ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),
+      ],
+    );
+  }
+}

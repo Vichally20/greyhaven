@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 90"><defs><linearGradient id="gaT" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd84a"/><stop offset=".55" stop-color="#e0b23a"/><stop offset="1" stop-color="#a8811e"/></linearGradient></defs>
+    <path d="M88 48h24l-8 30q-1.4 5-6.4 5h-9q-5 0-4-5z" fill="#1e1f21"/><g fill="#33363a"><rect x="92" y="56" width="16" height="2.4" rx="1"/><rect x="91" y="64" width="16" height="2.4" rx="1"/><rect x="90" y="72" width="16" height="2.4" rx="1"/></g>
+    <path d="M110 50q0 14 14 14h12v-5h-10q-8 0-8-9z" fill="#1e1f21"/><path d="M118 52q1 6 5 7" stroke="#0e0f10" stroke-width="3" fill="none"/>
+    <path d="M70 22h96q6 0 6 6v18q0 6-6 6H74q-8 0-8-8v-14q0-8 4-8z" fill="url(#gaT)"/>
+    <rect x="76" y="26" width="40" height="5" rx="2" fill="#fff3a8" opacity=".6"/>
+    <rect x="166" y="18" width="34" height="38" rx="3" fill="#1c1d1f"/><rect x="170" y="22" width="26" height="6" fill="#e0b23a"/>
+    <circle cx="198" cy="40" r="2.2" fill="#5a5f64"/><circle cx="198" cy="48" r="2.2" fill="#5a5f64"/>
+    <circle cx="160" cy="44" r="3" fill="#ff4a3a"/><text x="90" y="44" font-family="Arial,sans-serif" font-weight="800" font-size="10" fill="#4a3a0a">TASER</text></svg>
