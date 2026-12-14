@@ -7,6 +7,7 @@ import '../game/perf_meter.dart';
 import '../game/hud/hud_painter.dart';
 import '../game/input/controls.dart';
 import '../services/audio_service.dart';
+import '../ui/menu/controls_editor.dart';
 import '../ui/menu/main_menu.dart';
 import '../sim/missions/subway.dart';
 import '../ui/overlays/mission_overlays.dart';
@@ -37,13 +38,18 @@ class _GrayhavenAppState extends State<GrayhavenApp> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controls.onPause = _game.pause;
+    _controls.layout = _session.controls.value;
     _session.screen.addListener(_screenChanged);
+    _session.controls.addListener(_layoutChanged);
   }
+
+  void _layoutChanged() => _controls.layout = _session.controls.value;
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _session.screen.removeListener(_screenChanged);
+    _session.controls.removeListener(_layoutChanged);
     _focus.dispose();
     widget.audio.dispose();
     super.dispose();
@@ -96,12 +102,13 @@ class _GrayhavenAppState extends State<GrayhavenApp> with WidgetsBindingObserver
                         loadingBuilder: (_) => const Center(child: CircularProgressIndicator()),
                       ),
                     ),
-                    if (screen != Screen.menu && _hasCombatHud)
+                    if (screen != Screen.menu && screen != Screen.controls && _hasCombatHud)
                       IgnorePointer(child: CustomPaint(painter: HudPainter(_game))),
                     if (screen == Screen.playing && _hasCombatHud)
                       HudButtons(
                         session: _session,
-                        onWeapon: _controls.requestCycle,
+                        onSwitch: _controls.requestWeapon,
+                        onReload: _controls.requestReload,
                         onPause: _game.pause,
                         onBulletin: _session.mission == 'subway' ? _game.showBulletin : null,
                       ),
@@ -132,6 +139,8 @@ class _GrayhavenAppState extends State<GrayhavenApp> with WidgetsBindingObserver
                       ),
                     if (screen == Screen.menu)
                       MainMenu(session: _session, thumbs: _game.thumbs, onStart: _game.start),
+                    if (screen == Screen.controls)
+                      ControlsEditor(session: _session, onDone: () => _session.screen.value = Screen.menu),
                     if (PerfMeter.enabled)
                       IgnorePointer(
                         child: Align(

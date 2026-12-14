@@ -129,6 +129,8 @@ void main() {
         why.add('seed $seed: ${r?.result} ${sim.endReason} left ${sim.leftInBuilding}');
       }
     }
+    // ignore: avoid_print
+    print('docks swat bot on easy: $wins/10 wins');
     expect(wins, greaterThanOrEqualTo(7), reason: why.join('\n'));
   });
 

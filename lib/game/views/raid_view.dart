@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flame/components.dart';
 import 'package:flutter/painting.dart';
 
+import '../../sim/combat/weapons.dart';
+import '../../sim/core/angles.dart';
 import '../../sim/entities/character.dart';
 import '../../sim/missions/raid.dart';
 import '../grayhaven_game.dart';
@@ -42,6 +44,25 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
       const [Color(0x00000000), Color(0x00000000), Color(0x7A000000)],
       const [0, 0.42 / 0.95, 1],
     );
+
+  final Paint _glow = Paint()..blendMode = BlendMode.plus;
+
+  /// On the night docks, each gunshot briefly lights the ground around the gun (phase 1
+  /// "Feedback"). [Character.fireT] is the muzzle-flash time every shooter already has.
+  void _muzzleLight(Canvas canvas) {
+    for (final c in _sorted) {
+      if (c.fireT <= 0 || c.dead || (c.isPlayer && c.weapon == Weapon.taser)) continue;
+      final k = math.min(1.0, c.fireT / 0.09);
+      final x = c.x + dirX(c.ang) * 26, y = c.y + dirY(c.ang) * 26;
+      _glow.shader = ui.Gradient.radial(
+        Offset(x, y),
+        150,
+        [Color.fromRGBO(255, 190, 110, 0.32 * k), Color.fromRGBO(255, 150, 70, 0.12 * k), const Color(0x00000000)],
+        const [0, 0.35, 1],
+      );
+      canvas.drawCircle(Offset(x, y), 150, _glow);
+    }
+  }
 
   @override
   Future<void> onLoad() async {
@@ -115,7 +136,7 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
     final f = sim.floor, p = sim.player, atlas = game.characters;
     final camX = sim.cam.x.roundToDouble(), camY = sim.cam.y.roundToDouble();
     _fill.color = const Color(0xFF1A1C18);
-    canvas.drawRect(Rect.fromLTWH(camX - 10, camY - 10, viewW + 20, viewH + 20), _fill);
+    canvas.drawRect(Rect.fromLTWH(camX - 10, camY - 10, sim.cam.w + 20, sim.cam.h + 20), _fill);
     final bg = _bgs[sim.docks ? 0 : sim.cur];
     canvas.drawImageRect(bg, Rect.fromLTWH(0, 0, bg.width.toDouble(), bg.height.toDouble()), _bgDst, _plain);
 
@@ -238,7 +259,7 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
 
     if (!p.out) {
       _a.playerMarker(canvas, p);
-      _a.aimLine(canvas, p, sim.firearm);
+      _a.aimLine(canvas, p, sim.firearm, spread: sim.gunSpread(p));
     }
     if (sim.panel == RaidPanel.door) {
       final nd = sim.nearDoor();
@@ -249,6 +270,7 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
         _dashedRect(canvas, Rect.fromLTWH(nd.x - 4, nd.y - 4, nd.w + 8, nd.h + 8));
       }
     }
+    if (sim.docks) _muzzleLight(canvas);
     _a.shots(canvas, sim.bullets);
     _a.sparks(canvas, sim.fx);
     for (final fl in sim.flash) {
@@ -259,6 +281,7 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
     // over the whole view: the vignette, then the stairs fade
     canvas.save();
     canvas.translate(camX, camY);
+    canvas.scale(sim.cam.zoom);
     canvas.drawRect(const Rect.fromLTWH(0, 0, viewW, viewH), _vignette);
     if (sim.fadeTo != null) {
       _fill.color = Color.fromRGBO(8, 9, 7, (1 - (sim.fade - 0.35).abs() / 0.35).clamp(0.0, 1.0));

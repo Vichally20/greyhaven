@@ -2,13 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../game/input/control_layout.dart';
 import '../services/save_service.dart';
 import '../sim/combat/weapons.dart';
 import '../sim/config/difficulty.dart';
 import '../sim/missions/crew_sim.dart';
 
 /// Which screen is up around the game.
-enum Screen { menu, playing, paused, ended }
+enum Screen { menu, playing, paused, ended, controls }
 
 /// The main menu's right-hand panels. Story mode is not in version 1.
 enum MenuPanel { scenes, loadout, howto }
@@ -18,11 +19,16 @@ typedef Clear = ({double best, Difficulty? diff});
 
 /// App state outside the simulation, as ValueNotifiers (the plan's session controller).
 /// Widgets listen to these; the game writes them.
+/// What the HUD shows of the gun's rounds; see [Session.ammo].
+typedef AmmoCount = ({int mag, int size, int spare, bool reloading});
+
 class Session {
   Session(this.saves)
       : difficulty = ValueNotifier(Difficulty.fromSave(saves.readString(SaveService.difficultyKey))),
         firearm = ValueNotifier(Firearm.fromSave(saves.readString(SaveService.gunKey))),
-        muted = ValueNotifier(saves.readJson(SaveService.settingsKey)['muted'] == true);
+        muted = ValueNotifier(saves.readJson(SaveService.settingsKey)['muted'] == true),
+        vibrate = ValueNotifier(saves.readJson(SaveService.settingsKey)['vibrate'] != false),
+        controls = ValueNotifier(ControlLayout.fromJson(saves.readJson(SaveService.controlsKey)));
 
   final SaveService saves;
 
@@ -32,12 +38,22 @@ class Session {
   final ValueNotifier<Firearm> firearm;
   final ValueNotifier<bool> muted;
 
+  /// Buzz the phone when the player is hit or goes down. On unless turned off.
+  final ValueNotifier<bool> vibrate;
+
+  /// Where the player has moved and sized the on-screen controls.
+  final ValueNotifier<ControlLayout> controls;
+
   /// What each mission starts with in your hand (the loadout's "Start holding"); switching
   /// weapons in a mission changes it too, like the web game's `currentWeapon`.
   final ValueNotifier<Weapon> weapon = ValueNotifier(Weapon.gun);
 
   /// The weapon in the player's hand right now, for the HUD button.
   final ValueNotifier<Weapon> held = ValueNotifier(Weapon.gun);
+
+  /// The gun's rounds right now, for the HUD: in the magazine, a full magazine, spare
+  /// rounds, and whether a reload is under way. Null outside a mission.
+  final ValueNotifier<AmmoCount?> ammo = ValueNotifier(null);
 
   /// Id of the mission being played ('standoff', 'bank'...).
   String? mission;
@@ -119,5 +135,17 @@ class Session {
     muted.value = !muted.value;
     final s = saves.readJson(SaveService.settingsKey)..['muted'] = muted.value;
     saves.writeJson(SaveService.settingsKey, s);
+  }
+
+  void toggleVibrate() {
+    vibrate.value = !vibrate.value;
+    final s = saves.readJson(SaveService.settingsKey)..['vibrate'] = vibrate.value;
+    saves.writeJson(SaveService.settingsKey, s);
+  }
+
+  /// Keeps and saves a new control layout.
+  void setControls(ControlLayout l) {
+    controls.value = l;
+    saves.writeJson(SaveService.controlsKey, l.toJson());
   }
 }

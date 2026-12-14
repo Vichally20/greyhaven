@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../combat/shout.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
 import '../core/angles.dart';
@@ -175,8 +176,12 @@ class StandoffSim extends PlayerSim {
     if (ch.isPlayer) {
       ch.lastHit = time;
       sfx(Sfx.hit);
+      notePain(from);
     }
-    if (from != null && from.isPlayer) hits++;
+    if (from != null && from.isPlayer) {
+      hits++;
+      markHit(ch, stun: !lethal);
+    }
     if (ch is CoverFighter && ch.team == Team.robber && ch.state != CoverState.hide) {
       ch
         ..state = CoverState.hide
@@ -230,8 +235,15 @@ class StandoffSim extends PlayerSim {
 
   void _stepPlayer(double dt) {
     final p = player;
-    handleWeaponInput();
+    handleWeaponInput(dt);
     if (steerPlayer(p, input, 165, dt, collide) && p.cool <= 0) useWeapon(p);
+    // restock from a police car's boot by standing at it for a second
+    final atCar = layout.parked.any((c) => c.key == 'car_police' && p.distTo(V2(c.x, c.y)) < 75);
+    if (standToResupply(atCar && ammo.reserve < ammo.maxReserve, dt)) {
+      ammo.refill();
+      toast('Restocked from the car boot', 1.4);
+      sfx(Sfx.ping);
+    }
     batonTick(p, robbers, (t) {
       t.stun = math.max(t.stun, 1.3);
       damage(t, t.maxhp / 2, null, lethal: false);
@@ -245,6 +257,33 @@ class StandoffSim extends PlayerSim {
     }
     heal(p, dt, k: 1.2);
   }
+
+  /// [r] throws down the gun and is taken alive on the spot.
+  void _surrender(CoverFighter r) {
+    r
+      ..out = true
+      ..aiming = false
+      ..moving = false
+      ..ang = angTo(r.x, r.y, player.x, player.y);
+    sfx(Sfx.arrest);
+    toast('Robber threw down the gun and surrendered', 1.8);
+  }
+
+  // ------------------------------------------------------------------ shout
+
+  @override
+  bool get canShout => true;
+
+  /// Out in the open street a shout carries past the cars, so cover does not stop it.
+  /// They are already fighting, so none is caught off guard.
+  @override
+  List<(Character, bool)> hearShout() => [
+        for (final r in robbers)
+          if (!r.out && r.stun <= 0 && r.distTo(player) < Shout.range) (r, true),
+      ];
+
+  @override
+  void complied(Character e) => _surrender(e as CoverFighter);
 
   void _robber(CoverFighter r, double dt) {
     if (r.out) return;
@@ -268,13 +307,7 @@ class StandoffSim extends PlayerSim {
     ];
     final allies = robbers.where((o) => o != r && !o.out).length;
     if (pressureTick(r, dt, watchers, allies)) {
-      r
-        ..out = true
-        ..aiming = false
-        ..moving = false
-        ..ang = angTo(r.x, r.y, player.x, player.y);
-      sfx(Sfx.arrest);
-      toast('Robber threw down the gun and surrendered', 1.8);
+      _surrender(r);
       return;
     }
     final maxPeek = difficulty.coord ? 3 : 2;
@@ -478,6 +511,7 @@ class StandoffSim extends PlayerSim {
           ..stun = 3
           ..hitT = 0.18;
         hits++;
+        markHit(ch, stun: true);
         spark(b.x, b.y, color: SparkColors.taser, n: 8);
         sfx(Sfx.zap);
         toast('Tased! Run over and cuff them', 1.5);

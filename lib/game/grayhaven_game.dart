@@ -22,6 +22,7 @@ import '../sim/missions/raid.dart';
 import '../sim/missions/standoff.dart';
 import '../sim/missions/subway.dart';
 import '../sim/simulation.dart';
+import 'input/control_layout.dart';
 import 'input/controls.dart';
 import 'sprites/sprite_atlas.dart';
 import 'perf_meter.dart';
@@ -209,6 +210,9 @@ class GrayhavenGame extends FlameGame {
       final w = session.weapon.value;
       s.player.weapon = s is SubwaySim && w == Weapon.gun ? Weapon.taser : w;
       session.held.value = _lastHeld = s.player.weapon;
+      _lastPains = 0;
+      _wasDown = false;
+      session.ammo.value = (mag: s.ammo.mag, size: s.firearm.mag, spare: s.ammo.reserve, reloading: false);
     }
     _endDelay = -1;
     _syncCamera();
@@ -253,16 +257,20 @@ class GrayhavenGame extends FlameGame {
     world.removeAll(world.children.toList());
     clock.reset();
     camera.viewfinder.position = Vector2.zero();
+    camera.viewfinder.zoom = 1;
   }
 
   final math.Random _shake = math.Random();
 
   void _syncCamera() {
     final s = sim;
+    var zoom = 1.0;
     if (s is IndoorSim) {
       _camPos.setValues(s.cam.x.roundToDouble(), s.cam.y.roundToDouble());
+      zoom = s.cam.zoom;
     } else if (s is RaidSim) {
       _camPos.setValues(s.cam.x.roundToDouble(), s.cam.y.roundToDouble());
+      zoom = s.cam.zoom;
     } else if (s is ChaseSim) {
       // crashes shake the view by up to half the shake amount each way
       final sh = s.shake;
@@ -275,6 +283,8 @@ class GrayhavenGame extends FlameGame {
     }
     // Viewfinder.position returns a copy, so it has to be assigned, not changed in place.
     camera.viewfinder.position = _camPos;
+    // the scope pulls the camera out: the view shows `zoom` times as much of the world
+    camera.viewfinder.zoom = 1 / zoom;
   }
 
   /// Publishes what the subway's overlays should show (only changes notify).
@@ -386,19 +396,49 @@ class GrayhavenGame extends FlameGame {
       c.buttons = const [];
       return;
     }
-    final bx = c.screen.width - 84, by = c.screen.height - 84;
     c.buttons = [
-      if (s.inCar) TouchButton('brake', bx, by, 46, 'BRAKE'),
-      if (s.canExit) TouchButton('exit', bx - 112, by + 6, 36, 'GET OUT'),
-      if (s.canEnter) TouchButton('enter', bx + 10, by - 168, 34, 'CAR'),
+      if (s.inCar) _button(ControlId.brake, 'BRAKE'),
+      if (s.canExit) _button(ControlId.exit, 'GET OUT'),
+      if (s.canEnter) _button(ControlId.enter, 'CAR'),
+      if (!s.inCar) ..._footButtons(s),
     ];
   }
+
+  /// The buttons on foot, above the move stick: SHOUT ("Police! Drop it!") in missions
+  /// with armed criminals, and HOLD BREATH up and to its right while a scoped rifle is
+  /// in hand (phase 1 "Shout button" and "Sniper zoom").
+  List<TouchButton> _footButtons(PlayerSim s) {
+    if (s.over || s.player.out) return const [];
+    return [
+      if (s.canShout) _button(ControlId.shout, 'SHOUT'),
+      if (_scopeInHand(s)) _button(ControlId.breath, 'BREATH'),
+    ];
+  }
+
+  /// A round button where the player's control layout puts [id], at its size.
+  TouchButton _button(ControlId id, String label) {
+    final c = controls, p = c.layout.center(id, c.screen.width, c.screen.height);
+    return TouchButton(id.name, p.x, p.y, c.layout.radius(id), label);
+  }
+
+  /// Sets [_footButtons] as the on-screen buttons, only when they change.
+  void _setFootButtons(PlayerSim s) {
+    final c = controls, want = _footButtons(s);
+    final have = c.buttons;
+    if (have.length == want.length &&
+        [for (var i = 0; i < want.length; i++) have[i].id == want[i].id && have[i].x == want[i].x && have[i].y == want[i].y && have[i].r == want[i].r].every((x) => x)) {
+      return;
+    }
+    c.buttons = want;
+  }
+
+  static bool _scopeInHand(PlayerSim s) => s.firearm.scope && s.player.weapon == Weapon.gun && !s.player.out && !s.over;
 
   @override
   void update(double dt) {
     if (PerfMeter.enabled) perf.frame(dt);
     final s = sim;
-    if (s is ChaseSim && s.demo && session.screen.value == Screen.menu) {
+    if (s is ChaseSim && s.demo && (session.screen.value == Screen.menu || session.screen.value == Screen.controls)) {
       _advance(dt, s.step);
       if (s.demoDone) {
         _clearWorld();
@@ -408,16 +448,24 @@ class GrayhavenGame extends FlameGame {
       }
       _syncCamera();
     } else if (s != null && session.screen.value == Screen.playing) {
-      if (s is ChaseSim) _chaseButtons(s);
+      if (s is ChaseSim) {
+        _chaseButtons(s);
+      } else if (s is PlayerSim) {
+        _setFootButtons(s);
+      }
       if (s is PlayerSim) controls.fill(s.input);
       _advance(dt, s.step);
       if (s is CombatSim) {
         _playSounds(s);
         if (s is PlayerSim) {
+          _buzz(s);
           final w = s.player.weapon;
           session.held.value = w;
           if (w != _lastHeld) session.weapon.value = w; // switching in a mission changes the start weapon
           _lastHeld = w;
+          final a = s.ammo;
+          // no ammo readout or Reload button while driving
+          session.ammo.value = s is ChaseSim && s.inCar ? null : (mag: a.mag, size: a.gun.mag, spare: a.reserve, reloading: a.reloading);
         }
         _checkEnd(s, dt);
       }
@@ -435,6 +483,25 @@ class GrayhavenGame extends FlameGame {
     } else {
       clock.advance(dt, step);
     }
+  }
+
+  /// Hits taken and whether the player was down at the last frame, for the buzz.
+  int _lastPains = 0;
+  bool _wasDown = false;
+
+  /// A light buzz for each hit the player takes and a heavy one when they go down
+  /// (phase 1 "Feedback"). Android haptics need no permission.
+  void _buzz(PlayerSim s) {
+    final down = s.player.out;
+    if (session.vibrate.value) {
+      if (down && !_wasDown) {
+        HapticFeedback.heavyImpact();
+      } else if (s.pains > _lastPains && !down) {
+        HapticFeedback.lightImpact();
+      }
+    }
+    _lastPains = s.pains;
+    _wasDown = down;
   }
 
   void _playSounds(CombatSim s) {

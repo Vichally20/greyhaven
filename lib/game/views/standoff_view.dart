@@ -122,7 +122,7 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
 
     if (!p.out) {
       _a.playerMarker(canvas, p);
-      _a.aimLine(canvas, p, f);
+      _a.aimLine(canvas, p, f, spread: sim.gunSpread(p));
     }
     _a.shots(canvas, sim.bullets);
     _a.sparks(canvas, sim.fx);

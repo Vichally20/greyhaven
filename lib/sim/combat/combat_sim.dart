@@ -8,6 +8,7 @@ import '../entities/character.dart';
 import '../entities/shots.dart';
 import '../events.dart';
 import '../simulation.dart';
+import 'ammo.dart';
 import 'weapons.dart';
 
 /// Hard-mode repositioning: [flank] finds a spot that sees the target from a new angle,
@@ -29,7 +30,13 @@ abstract class CombatSim extends Simulation {
   final Difficulty difficulty;
 
   /// The firearm in the gun slot, chosen in the loadout.
-  Firearm firearm;
+  final Firearm firearm;
+
+  /// The player's rounds for [firearm]: magazine, spares and any reload under way.
+  late final Ammo ammo = Ammo(firearm);
+
+  /// When the last "out of ammo" message showed, so holding the trigger does not repeat it.
+  double _dryWarnedT = -9;
 
   final List<Bullet> bullets = [];
   final List<Spark> fx = [];
@@ -41,6 +48,12 @@ abstract class CombatSim extends Simulation {
 
   /// Player shots fired and hits landed, for the accuracy stat.
   int shots = 0, hits = 0;
+
+  /// Hits the player landed, and hits the player took, still on screen (phase 1
+  /// "Feedback"). [pains] counts every hit taken, so the game layer can buzz once each.
+  final List<HitMark> marks = [];
+  final List<Pain> pain = [];
+  int pains = 0;
 
   bool over = false;
 
@@ -89,14 +102,30 @@ abstract class CombatSim extends Simulation {
   }
 
   /// The player pulls the trigger with whatever is in hand. Callers check `p.cool <= 0`.
-  void useWeapon(Character p) {
+  /// Returns true if it fired or swung; false when the gun is reloading or empty, which
+  /// starts a reload (or says you are out) instead.
+  bool useWeapon(Character p) {
     switch (p.weapon) {
       case Weapon.gun:
+        if (ammo.reloading) return false;
+        if (ammo.mag == 0) {
+          if (!ammo.start()) _warnDry(p);
+          return false;
+        }
+        ammo.spend();
         final f = firearm;
         final since = time - (p.lastShotT ?? -9);
-        p.bloom = math.max(0, p.bloom - since * 0.2) + f.bloom;
+        if (since > f.burstGap) p.burst = 0;
+        final spread = gunSpread(p);
+        p.bloom = math.max(0, p.bloom - since * 0.2) + f.bloom * Handling.bloomShare;
         p.lastShotT = time;
-        final b = fire(p, p.ang, f.spread + math.min(0.07, p.bloom), f.dmg);
+        // the shot goes where the recoil and scope sway have pushed the aim, then this
+        // shot kicks it on
+        final b = fire(p, p.ang + p.recoil + p.sway, spread, f.dmg);
+        final kick = f.recoil[p.burst % f.recoil.length];
+        p
+          ..recoil = (p.recoil + kick).clamp(-Handling.maxRecoil, Handling.maxRecoil)
+          ..burst += 1;
         final k = f.speed / baseBulletSpeed;
         b.vx *= k;
         b.vy *= k;
@@ -117,10 +146,38 @@ abstract class CombatSim extends Simulation {
         shots++;
         sfx(Sfx.swish);
     }
+    return true;
+  }
+
+  void _warnDry(Character p) {
+    p.cool = 0.4;
+    if (time - _dryWarnedT < 3) return;
+    _dryWarnedT = time;
+    toast('Out of ammo. Switch to the taser or baton', 2);
+  }
+
+  /// The gun's spread either side, in radians, if the player fired now: the base spread,
+  /// tightened by a steady aim, plus what is left of the bloom.
+  double gunSpread(Character p) {
+    final f = firearm;
+    final steady = 1 - (1 - Handling.steadySpread) * (p.steadyT / Handling.steadyTime);
+    final bloom = math.max(0.0, p.bloom - (time - (p.lastShotT ?? -9)) * 0.2);
+    return f.spread * steady + math.min(Handling.maxBloom, bloom);
+  }
+
+  /// Starts a reload of the gun in the player's hand (R or the reload button).
+  void reload(Character p) {
+    if (p.weapon == Weapon.gun && ammo.start()) p.cool = math.max(p.cool, 0.1);
+  }
+
+  /// Advances a reload; call every step.
+  void tickAmmo(double dt) {
+    if (ammo.tick(dt)) sfx(Sfx.ping);
   }
 
   /// Switches the player's weapon; a short delay stops a switch from firing at once.
   void setWeapon(Character p, Weapon w, {bool announce = true}) {
+    if (p.isPlayer) ammo.cancel();
     p.weapon = w;
     p.cool = math.max(p.cool, 0.2);
     p.swingT = 0;
@@ -145,6 +202,7 @@ abstract class CombatSim extends Simulation {
         spark(t.x, t.y, color: SparkColors.hit);
         sfx(Sfx.hit);
         hits++;
+        markHit(t, stun: true);
       }
     }
   }
@@ -288,8 +346,25 @@ abstract class CombatSim extends Simulation {
     bullets.removeWhere((b) => b.life <= 0);
   }
 
-  /// Sparks drift and fade; the message line counts down.
+  /// The player's shot or swing landed on [t].
+  void markHit(Character t, {required bool stun}) => marks.add(HitMark(t.x, t.y, t, stun: stun));
+
+  /// The player was hurt, by [from] when there is a shooter.
+  void notePain([Character? from]) {
+    pain.add(Pain(from?.x, from?.y));
+    pains++;
+  }
+
+  /// Sparks drift and fade; the message line, hit marks and pain arcs count down.
   void stepEffects(double dt) {
+    for (final m in marks) {
+      m.t -= dt;
+    }
+    marks.removeWhere((m) => m.t <= 0);
+    for (final p in pain) {
+      p.t -= dt;
+    }
+    pain.removeWhere((p) => p.t <= 0);
     for (final f in fx) {
       f.x += f.vx * dt;
       f.y += f.vy * dt;

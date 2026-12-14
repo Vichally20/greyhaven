@@ -127,14 +127,39 @@ class _Nav extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _NavButton('Play campaign', primary: true, onTap: onCampaign),
-          for (final (p, label) in const [(MenuPanel.scenes, 'Select scene'), (MenuPanel.loadout, 'Loadout'), (MenuPanel.howto, 'How to play')]) ...[
+          for (final (p, label) in const [(MenuPanel.scenes, 'Select scene'), (MenuPanel.loadout, 'Loadout')]) ...[
             SizedBox(height: gap),
             _NavButton(label, pressed: panel == p, onTap: () => session.menuPanel.value = p),
           ],
           SizedBox(height: gap),
-          ValueListenableBuilder<bool>(
-            valueListenable: session.muted,
-            builder: (context, muted, _) => _NavButton(muted ? 'Sound: off' : 'Sound: on', onTap: session.toggleMute),
+          Row(
+            children: [
+              Expanded(
+                child: _NavButton('How to play',
+                    compact: true, pressed: panel == MenuPanel.howto, onTap: () => session.menuPanel.value = MenuPanel.howto),
+              ),
+              SizedBox(width: gap),
+              // full screen, so the controls sit where they will in a mission
+              Expanded(child: _NavButton('Controls', compact: true, onTap: () => session.screen.value = Screen.controls)),
+            ],
+          ),
+          SizedBox(height: gap),
+          Row(
+            children: [
+              Expanded(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: session.muted,
+                  builder: (context, muted, _) => _NavButton(muted ? 'Sound: off' : 'Sound: on', compact: true, onTap: session.toggleMute),
+                ),
+              ),
+              SizedBox(width: gap),
+              Expanded(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: session.vibrate,
+                  builder: (context, on, _) => _NavButton(on ? 'Vibrate: on' : 'Vibrate: off', compact: true, onTap: session.toggleVibrate),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -143,11 +168,14 @@ class _Nav extends StatelessWidget {
 }
 
 class _NavButton extends StatelessWidget {
-  const _NavButton(this.label, {required this.onTap, this.primary = false, this.pressed});
+  const _NavButton(this.label, {required this.onTap, this.primary = false, this.pressed, this.compact = false});
 
   final String label;
   final VoidCallback onTap;
   final bool primary;
+
+  /// Half-width, side by side: less padding, and the label shrinks to fit.
+  final bool compact;
 
   /// For panel buttons: whether this panel is showing.
   final bool? pressed;
@@ -171,15 +199,19 @@ class _NavButton extends StatelessWidget {
           onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
             alignment: Alignment.centerLeft,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: primary ? 17 : 16,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.3,
-                color: primary ? const Color(0xFF0D1A12) : GhColors.paper,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: primary ? 17 : 16,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.3,
+                  color: primary ? const Color(0xFF0D1A12) : GhColors.paper,
+                ),
               ),
             ),
           ),

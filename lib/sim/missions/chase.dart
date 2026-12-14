@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../combat/shout.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
 import '../core/angles.dart';
@@ -8,6 +9,7 @@ import '../core/v2.dart';
 import '../entities/character.dart';
 import '../entities/shots.dart';
 import '../events.dart';
+import '../input.dart';
 import '../vehicles/car.dart';
 import '../vehicles/city.dart';
 import 'mission_stats.dart';
@@ -187,6 +189,7 @@ class ChaseSim extends PlayerSim {
         ..hand = false;
     } else if (_hyp(p.x - c.x, p.y - c.y) < 70) {
       inCar = true;
+      if (ammo.refill() > 0) toast('Restocked from the car', 1.4);
     }
   }
 
@@ -247,35 +250,10 @@ class ChaseSim extends PlayerSim {
       ..steer = 0
       ..brake = 1
       ..hand = false;
-    var mx = input.moveX, my = input.moveY;
-    final l = _hyp(mx, my);
-    if (l > 1) {
-      mx /= l;
-      my /= l;
-    }
-    if (p.stun > 0) {
-      p.stun -= dt;
-      mx = my = 0;
-    }
+    if (p.stun > 0) p.stun -= dt;
+    // on foot at 7.7 m/s; aim and fire with the right thumb on a phone, the mouse on a computer
+    final firing = steerPlayer(p, input, 7.7 * pxm, dt, (_) {}, camX: camX, camY: camY, canMove: p.stun <= 0);
     p
-      ..x += mx * 7.7 * pxm * dt
-      ..y += my * 7.7 * pxm * dt
-      ..moving = _hyp(mx, my) > 0.1;
-    // aim and fire: right thumb on a phone, mouse on a computer
-    var aiming = false, firing = false;
-    if (input.aimM > 0.25) {
-      p.ang = angTo(0, 0, input.aimX, input.aimY);
-      aiming = true;
-      firing = input.aimM > 0.45;
-    } else if (input.mouseActive && !input.touchUsed) {
-      p.ang = angTo(p.x, p.y, input.mouseX + camX, input.mouseY + camY);
-      aiming = true;
-      firing = input.mouseDown;
-    } else if (p.moving) {
-      p.ang = angTo(0, 0, mx, my);
-    }
-    p
-      ..aiming = aiming
       ..cool = math.max(0, p.cool - dt)
       ..fireT = math.max(0, p.fireT - dt);
     if (firing && p.cool <= 0 && p.stun <= 0 && !p.out) useWeapon(p);
@@ -305,7 +283,7 @@ class ChaseSim extends PlayerSim {
     time += dt;
     final p = player, pc = pcar, g = gcar;
     p.anim += dt;
-    handleWeaponInput();
+    handleWeaponInput(dt);
     if (input.toggleCar) toggleCar();
     if (inCar) {
       _drive();
@@ -472,6 +450,7 @@ class ChaseSim extends PlayerSim {
           ..hp -= b.dmg
           ..hitT = 0.18
           ..lastHit = time;
+        notePain(b.owner);
         spark(b.x, b.y, color: SparkColors.hit, n: 5);
         sfx(Sfx.hit);
         if (p.hp <= 0) {
@@ -491,6 +470,7 @@ class ChaseSim extends PlayerSim {
       if (_hyp(r.x - b.x, r.y - b.y) < r.r + 1) {
         r.hitT = 0.18;
         hits++;
+        markHit(r, stun: b.kind == ShotKind.taser);
         if (b.kind == ShotKind.taser) {
           r
             ..stun = 3
@@ -892,6 +872,38 @@ class ChaseSim extends PlayerSim {
 
   // ------------------------------------------------------------------ the runners
 
+  /// [r] stops running and puts their hands up: taken alive on the spot.
+  void _surrender(Runner r) {
+    r
+      ..out = true
+      ..moving = false
+      ..aiming = false
+      ..shooting = false
+      ..ang = angTo(r.x, r.y, player.x, player.y);
+    sfx(Sfx.arrest);
+    toast('Robber stopped and put their hands up', 1.6);
+  }
+
+  // ------------------------------------------------------------------ shout
+
+  /// Only on foot: from the car the siren does the talking.
+  @override
+  bool get canShout => !inCar && !demo;
+
+  /// Runners in range with a clear line between the buildings. They know they are being
+  /// chased, so none is caught off guard.
+  @override
+  List<(Character, bool)> hearShout() {
+    final p = player;
+    return [
+      for (final r in runners)
+        if (!r.out && !r.escaped && r.stun <= 0 && r.distTo(p) < Shout.range && city.lineClear(r.x, r.y, p.x, p.y)) (r, true),
+    ];
+  }
+
+  @override
+  void complied(Character e) => _surrender(e as Runner);
+
   void _runnerAI(Runner r, double dt) {
     if (r.out || r.escaped) return;
     if (r.stun > 0) {
@@ -933,14 +945,7 @@ class ChaseSim extends PlayerSim {
     if (!inCar && !p.out && d < 330 && city.lineClear(r.x, r.y, p.x, p.y)) {
       final allies = runners.where((o) => o != r && !o.out && !o.escaped && _hyp(o.x - r.x, o.y - r.y) < 300).length;
       if (pressureTick(r, dt, [p, if (d < 140) p], allies)) {
-        r
-          ..out = true
-          ..moving = false
-          ..aiming = false
-          ..shooting = false
-          ..ang = angTo(r.x, r.y, p.x, p.y);
-        sfx(Sfx.arrest);
-        toast('Robber stopped and put their hands up', 1.6);
+        _surrender(r);
         return;
       }
     }

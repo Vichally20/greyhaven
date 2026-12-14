@@ -62,5 +62,6 @@ abstract class IndoorSim extends PlayerSim {
         maxX: map.width + 40 - viewW,
         minY: -40,
         maxY: map.worldHeight - viewH,
+        zoomTo: scopeZoom,
       );
 }

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../ai/crew_robber.dart' show Tactic;
 import '../combat/combat_sim.dart';
+import '../combat/shout.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
 import '../core/angles.dart';
@@ -653,6 +654,28 @@ class RaidSim extends PlayerSim {
     radio('${f.name}${k > 0 ? '. Bravo with you' : '. You are alone up here'}', 1.8);
   }
 
+  /// Squad mates who already handed you a magazine, by name and floor.
+  final Set<String> _magsGiven = {};
+
+  /// Stand by a squad mate for a second and they hand you a magazine, once each per floor.
+  void _squadResupply(double dt) {
+    final p = player;
+    SquadMate? giver;
+    if (ammo.reserve < ammo.maxReserve) {
+      for (final m in squad) {
+        if (!m.out && !m.downed && m.distTo(p) < 56 && !_magsGiven.contains('${m.name}@$cur')) {
+          giver = m;
+          break;
+        }
+      }
+    }
+    if (!standToResupply(giver != null, dt)) return;
+    _magsGiven.add('${giver!.name}@$cur');
+    ammo.addMag();
+    radio('${giver.name}: Here, take a mag', 1.6);
+    sfx(Sfx.ping);
+  }
+
   /// A gunshot: wakes the floor above and everyone within earshot.
   void loudNoise() {
     if (cur + 1 < floors.length) floors[cur + 1].alerted = true;
@@ -1175,6 +1198,34 @@ class RaidSim extends PlayerSim {
     return true;
   }
 
+  // ------------------------------------------------------------------ shout
+
+  @override
+  bool get canShout => true;
+
+  @override
+  List<(Character, bool)> hearShout() => [
+        for (final e in floor.people)
+          if (e.live && e.stun <= 0 && e.distTo(player) < Shout.range && sees(player, e)) (e, e.alert),
+      ];
+
+  @override
+  void complied(Character e) => giveUp(e as Suspect);
+
+  /// A suspect who refuses has seen you now: they fight, and the floor hears it.
+  @override
+  void defied(Character e) {
+    final s = e as Suspect;
+    if (s.alert) return;
+    s
+      ..alert = true
+      ..mode = SuspectMode.combat
+      ..aimT = 0.6 * difficulty.react
+      ..lastKnown = V2(player.x, player.y)
+      ..intelT = time;
+    _alertFloor(s.x, s.y, difficulty.hear);
+  }
+
   void giveUp(Suspect e) {
     e
       ..surrendered = true
@@ -1224,12 +1275,10 @@ class RaidSim extends PlayerSim {
     final p = player, f = floor;
     p.tickTimers(dt);
     if (!p.out) {
-      handleWeaponInput();
-      final firing = steerPlayer(p, input, 160, dt, collide, camX: cam.x, camY: cam.y);
-      if (firing && p.cool <= 0) {
-        useWeapon(p);
-        if (p.weapon == Weapon.gun) loudNoise();
-      }
+      handleWeaponInput(dt);
+      final firing = steerPlayer(p, input, 160, dt, collide, camX: cam.x, camY: cam.y, zoom: cam.zoom);
+      if (firing && p.cool <= 0 && useWeapon(p) && p.weapon == Weapon.gun) loudNoise();
+      _squadResupply(dt);
       batonTick(p, f.people.where((e) => e.live), (c) {
         final e = c as Suspect;
         e.stun = math.max(e.stun, 1.3);
@@ -1282,7 +1331,7 @@ class RaidSim extends PlayerSim {
             : nearDoor() != null
                 ? RaidPanel.door
                 : null;
-    cam.follow(p.x, p.y, p.ang, aimLead(100), dt, minX: -40, maxX: width + 40 - viewW, minY: -40, maxY: height + 40 - viewH);
+    cam.follow(p.x, p.y, p.ang, aimLead(100), dt, minX: -40, maxX: width + 40 - viewW, minY: -40, maxY: height + 40 - viewH, zoomTo: scopeZoom);
     if (!over) {
       if (p.out) {
         _end(false);
@@ -1342,6 +1391,7 @@ class RaidSim extends PlayerSim {
         sfx(Sfx.hit);
         if (c.isPlayer) {
           c.lastHit = time;
+          notePain(b.owner);
           if (c.hp <= 0) {
             c
               ..hp = 0
@@ -1378,10 +1428,20 @@ class RaidSim extends PlayerSim {
       }
     }
     for (final e in f.people) {
-      if (!e.live) continue;
+      if (e.dead || e.cuffed) continue;
       final dx = e.x - b.x, dy = e.y - b.y;
       if (math.sqrt(dx * dx + dy * dy) >= e.r + 1) continue;
-      if (b.owner.isPlayer) hits++;
+      if (e.surrendered) {
+        // hands up and not yet cuffed: only the player's gun rounds stop here, and that
+        // is unauthorized force
+        if (!b.owner.isPlayer || b.kind == ShotKind.taser) continue;
+        _shootSurrendered(e, b);
+        return true;
+      }
+      if (b.owner.isPlayer) {
+        hits++;
+        markHit(e, stun: b.kind == ShotKind.taser);
+      }
       if (!e.alert) {
         e
           ..alert = true
@@ -1401,6 +1461,26 @@ class RaidSim extends PlayerSim {
       return true;
     }
     return false;
+  }
+
+  /// The player's round hit [e], who had given up: logged as unauthorized force. It hurts
+  /// like any hit, and kills at 0 health.
+  void _shootSurrendered(Suspect e, Bullet b) {
+    hits++;
+    markHit(e, stun: false);
+    spark(b.x, b.y, color: SparkColors.hit, n: 5);
+    noteUnauthorized(e);
+    e
+      ..hp -= b.dmg
+      ..hitT = 0.18;
+    if (e.hp <= 0) {
+      killPerson(e);
+      e
+        ..surrendered = false
+        ..tactic = null;
+    } else {
+      sfx(Sfx.hit);
+    }
   }
 
   /// "Room clear!" the first time the team is in a room where everyone is cuffed or dead.
@@ -1459,6 +1539,7 @@ class RaidSim extends PlayerSim {
         ('Taken alive', '$cuffed / ${all.length}'),
         ('Killed', '$killed'),
         ('Civilians freed', '$freed / ${civs.length}'),
+        if (unauthorized > 0) ('Unauthorized force', '$unauthorized'),
         if (d != null) ('Kovač', d.dead ? 'Dead' : d.cuffed ? 'Arrested' : 'Escaped'),
         ('Officers lost', '$lost'),
         ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),

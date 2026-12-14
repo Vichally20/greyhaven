@@ -87,7 +87,7 @@ class BankView extends Component with HasGameReference<GrayhavenGame> {
     final p = sim.player, f = sim.firearm, atlas = game.characters;
     final camX = sim.cam.x.roundToDouble(), camY = sim.cam.y.roundToDouble();
     _fill.color = const Color(0xFF1A1C18);
-    canvas.drawRect(Rect.fromLTWH(camX - 10, camY - 10, viewW + 20, viewH + 20), _fill);
+    canvas.drawRect(Rect.fromLTWH(camX - 10, camY - 10, sim.cam.w + 20, sim.cam.h + 20), _fill);
     canvas.drawImageRect(_bg, _bgSrc, _bgDst, _plain);
 
     // sirens on the cars outside, flashing red and blue
@@ -155,7 +155,7 @@ class BankView extends Component with HasGameReference<GrayhavenGame> {
 
     if (!p.out) {
       _a.playerMarker(canvas, p);
-      _a.aimLine(canvas, p, f);
+      _a.aimLine(canvas, p, f, spread: sim.gunSpread(p));
       _a.hitRing(canvas, p, red: true);
     }
     _a.shots(canvas, sim.bullets);
@@ -164,6 +164,7 @@ class BankView extends Component with HasGameReference<GrayhavenGame> {
     // over the whole view: the alarm's red pulse, then the vignette
     canvas.save();
     canvas.translate(camX, camY);
+    canvas.scale(sim.cam.zoom);
     if (sim.alarm) {
       _fill.color = Color.fromRGBO(200, 30, 30, 0.06 + 0.06 * math.sin(sim.time * 6));
       canvas.drawRect(const Rect.fromLTWH(0, 0, viewW, viewH), _fill);

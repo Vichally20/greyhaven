@@ -895,7 +895,7 @@ class SubwaySim extends IndoorSim {
     time += dt;
     final p = player;
     p.tickTimers(dt);
-    handleWeaponInput();
+    handleWeaponInput(dt);
     final firing = steerPlayer(p, input, 165, dt, collide, camX: cam.x, camY: cam.y);
     final t = talkTo;
     if (t != null && !p.moving && !p.aiming) p.ang = angTo(p.x, p.y, t.x, t.y);
@@ -1015,6 +1015,7 @@ class SubwaySim extends IndoorSim {
         spark(b.x, b.y, color: SparkColors.taser, n: 8);
         sfx(Sfx.zap);
         hits++;
+        markHit(h, stun: true);
         if (h.criminal) {
           toast('Tased! Cuff him before he gets up', 1.6);
         } else {

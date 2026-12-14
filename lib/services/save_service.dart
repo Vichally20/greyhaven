@@ -13,6 +13,9 @@ class SaveService {
   static const gunKey = 'grayhaven-gun';
   static const settingsKey = 'grayhaven-settings';
 
+  /// Where the player moved the on-screen controls (not in the web game).
+  static const controlsKey = 'grayhaven-controls';
+
   static Future<SaveService> open() async => SaveService(await SharedPreferences.getInstance());
 
   String? readString(String key) => _prefs.getString(key);

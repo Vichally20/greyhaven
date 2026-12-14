@@ -83,23 +83,24 @@ void main() {
       expect(sim.shots, 1);
     });
 
-    test('bloom decays 0.2 per second, faster than any gun adds it (web game parity)', () {
-      // In the web game, bloom never accumulates: at the assault rifle's fastest rate,
-      // 0.075 s x 0.2 = 0.015 decays between shots and only 0.012 is added. Kept as is.
+    test('bloom decays 0.2 per second, faster than any gun adds it', () {
+      // As in the web game, bloom never accumulates: at the assault rifle's fastest rate,
+      // 0.075 s x 0.2 = 0.015 decays between shots. Phase 1 keeps only 30% of each gun's
+      // bloom (0.012 -> 0.0036), since recoil now follows a pattern.
       final sim = TestSim(firearm: Firearm.assault);
       final p = player();
       sim.useWeapon(p);
-      expect(p.bloom, closeTo(0.012, 1e-12));
+      expect(p.bloom, closeTo(0.0036, 1e-12));
       for (var i = 0; i < 20; i++) {
         sim.time += Firearm.assault.cool;
         sim.useWeapon(p);
       }
-      expect(p.bloom, closeTo(0.012, 1e-12));
+      expect(p.bloom, closeTo(0.0036, 1e-12));
       // a test-only shorter gap shows the decay itself
       p.bloom = 0.05;
       sim.time += 0.1;
       sim.useWeapon(p);
-      expect(p.bloom, closeTo(0.05 - 0.02 + 0.012, 1e-12));
+      expect(p.bloom, closeTo(0.05 - 0.02 + 0.0036, 1e-12));
     });
 
     test('taser fires a slow dart that reaches 320 px', () {

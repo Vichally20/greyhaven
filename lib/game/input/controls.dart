@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import '../../sim/combat/weapons.dart';
 import '../../sim/core/follow_cam.dart';
 import '../../sim/input.dart';
+import 'control_layout.dart';
 
 /// One floating touch stick: it appears where the thumb lands, and its centre is dragged
 /// along when the thumb goes past the rim. Positions are logical screen px.
@@ -19,8 +20,8 @@ class Stick {
   double ox, oy, x, y;
 }
 
-/// A round on-screen button drawn by the HUD (the chase's BRAKE, GET OUT and CAR),
-/// in logical screen px. It reacts to touches within [r] + 8 px of its centre.
+/// A round on-screen button drawn by the HUD (the chase's BRAKE, GET OUT and CAR, and
+/// SHOUT and BREATH on foot), in logical screen px. It reacts to touches within [r] + 8 px of its centre.
 class TouchButton {
   const TouchButton(this.id, this.x, this.y, this.r, this.label);
 
@@ -51,11 +52,21 @@ class ViewRect {
 /// Turns touches, the keyboard and the mouse into [PlayerInput] for the sim.
 ///
 /// Left half of the screen: move stick. Right half: aim stick; past halfway it fires.
-/// WASD / arrows move, the mouse aims and fires, Q or 1 to 3 pick weapons, P or Escape
-/// pause. Port of the web game's pointer and key handlers and `stickVec`.
+/// WASD / arrows move (Shift sprints, or holds breath with a scope up), the mouse aims and fires, Q or 1 to 3 pick weapons, R reloads,
+/// P or Escape pause. Port of the web game's pointer and key handlers and `stickVec`.
 class Controls extends ChangeNotifier {
-  /// Stick radius in logical px, same as the web game's `STICK_R`.
+  /// Stick radius in logical px at 100% size, same as the web game's `STICK_R`.
   static const double stickR = 56;
+
+  /// Where the player put and how they sized the controls (the Controls screen).
+  ControlLayout layout = const ControlLayout();
+
+  /// The sticks' radii now: a bigger stick needs a longer push for the same speed.
+  double get moveR => layout.radius(ControlId.move);
+  double get aimR => layout.radius(ControlId.aim);
+
+  /// Where an idle stick rests: it still appears wherever the thumb lands on its half.
+  Pt rest(ControlId id) => layout.center(id, screen.width, screen.height);
 
   /// Off while menus are up, so stray touches do not start sticks.
   bool enabled = false;
@@ -70,7 +81,7 @@ class Controls extends ChangeNotifier {
   double mouseX = 0, mouseY = 0;
 
   Weapon? _select;
-  bool _cycle = false, _toggleCar = false;
+  bool _cycle = false, _toggleCar = false, _reload = false, _shout = false;
 
   /// Buttons on screen this frame, set by the game; touches on them do not start sticks.
   List<TouchButton> buttons = const [];
@@ -102,6 +113,8 @@ class Controls extends ChangeNotifier {
     _select = null;
     _cycle = false;
     _toggleCar = false;
+    _reload = false;
+    _shout = false;
     pressed.clear();
     notifyListeners();
   }
@@ -109,6 +122,8 @@ class Controls extends ChangeNotifier {
   void requestWeapon(Weapon w) => _select = w;
 
   void requestCycle() => _cycle = true;
+
+  void requestReload() => _reload = true;
 
   // ------------------------------------------------------------------ pointers
 
@@ -125,6 +140,7 @@ class Controls extends ChangeNotifier {
       if (b.hit(p)) {
         pressed[b.id] = e.pointer;
         if (b.id == 'exit' || b.id == 'enter') _toggleCar = true;
+        if (b.id == 'shout') _shout = true;
         notifyListeners();
         return;
       }
@@ -187,6 +203,10 @@ class Controls extends ChangeNotifier {
       _select = Weapon.baton;
     } else if (k == LogicalKeyboardKey.keyE) {
       _toggleCar = true;
+    } else if (k == LogicalKeyboardKey.keyR) {
+      _reload = true;
+    } else if (k == LogicalKeyboardKey.keyG) {
+      _shout = true;
     } else {
       return false;
     }
@@ -200,18 +220,18 @@ class Controls extends ChangeNotifier {
 
   /// The stick's push as (x, y, magnitude), each axis -1..1. Drags the stick's centre
   /// along once the thumb is past the rim, like the web game.
-  static (double, double, double) stickVec(Stick? s) {
+  static (double, double, double) stickVec(Stick? s, [double r = stickR]) {
     if (s == null) return (0, 0, 0);
     var dx = s.x - s.ox, dy = s.y - s.oy;
     final d = math.sqrt(dx * dx + dy * dy);
-    if (d > stickR) {
-      s.ox = s.x - dx / d * stickR;
-      s.oy = s.y - dy / d * stickR;
+    if (d > r) {
+      s.ox = s.x - dx / d * r;
+      s.oy = s.y - dy / d * r;
       dx = s.x - s.ox;
       dy = s.y - s.oy;
     }
-    final m = math.min(1.0, math.sqrt(dx * dx + dy * dy) / stickR);
-    return (dx / stickR, dy / stickR, m);
+    final m = math.min(1.0, math.sqrt(dx * dx + dy * dy) / r);
+    return (dx / r, dy / r, m);
   }
 
   /// Writes this frame's input into [input]. One-shot requests are handed over once.
@@ -226,12 +246,12 @@ class Controls extends ChangeNotifier {
     if (right) mx++;
     if (up) my--;
     if (down) my++;
-    final (sx, sy, sm) = stickVec(move);
+    final (sx, sy, sm) = stickVec(move, moveR);
     if (sm > 0.15) {
       mx = sx;
       my = sy;
     }
-    final (ax, ay, am) = stickVec(aim);
+    final (ax, ay, am) = stickVec(aim, aimR);
     input
       ..moveX = mx
       ..moveY = my
@@ -251,12 +271,20 @@ class Controls extends ChangeNotifier {
       ..stickX = sx
       ..stickY = sy
       ..stickM = sm
-      ..brake = pressed.containsKey('brake');
+      ..brake = pressed.containsKey('brake')
+      // hold breath: the on-screen button or Shift (a steady aim cannot sprint anyway)
+      ..holdBreath = pressed.containsKey('breath') || _held(keys, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight)
+      // sprint: the move stick pushed all the way, or Shift with the keys
+      ..sprint = sm >= Handling.sprintPush || _held(keys, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight);
     if (_select != null) input.selectWeapon = _select;
     if (_cycle) input.cycleWeapon = true;
     if (_toggleCar) input.toggleCar = true;
+    if (_reload) input.reload = true;
+    if (_shout) input.shout = true;
     _select = null;
     _cycle = false;
     _toggleCar = false;
+    _reload = false;
+    _shout = false;
   }
 }

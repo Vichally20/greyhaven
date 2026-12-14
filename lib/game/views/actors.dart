@@ -134,26 +134,43 @@ class ActorPainter {
   }
 
   /// Dashed aim line (solid red for a scope, blue for the taser). Port of `drawAimLine`.
-  void aimLine(Canvas canvas, Character p, Firearm firearm) {
+  /// For the gun it points where the recoil has pushed the aim, and two faint lines show
+  /// the [spread] either side: wide on a snap shot, narrow once the aim is steady.
+  void aimLine(Canvas canvas, Character p, Firearm firearm, {double spread = 0}) {
     if (!p.aiming || p.weapon == Weapon.baton) return;
-    final scope = p.weapon == Weapon.gun && firearm.scope;
-    final len = p.weapon == Weapon.taser ? taserRange : firearm.aim;
+    final gun = p.weapon == Weapon.gun;
+    final scope = gun && firearm.scope;
+    final len = gun ? firearm.aim : taserRange;
+    final ang = gun ? p.ang + p.recoil + p.sway : p.ang;
     _stroke
-      ..color = p.weapon == Weapon.taser
+      ..color = !gun
           ? const Color(0x738FD3FF)
           : scope
               ? const Color(0x8CFF4A3A)
               : const Color(0x40F1EFE6)
       ..strokeWidth = scope ? 1.4 : 2;
-    final dx = dirX(p.ang), dy = dirY(p.ang);
+    final dx = dirX(ang), dy = dirY(ang);
     if (scope) {
       canvas.drawLine(Offset(p.x + dx * 24, p.y + dy * 24), Offset(p.x + dx * len, p.y + dy * len), _stroke);
-      return;
+    } else {
+      // 6 on, 8 off
+      for (var d = 24.0; d < len; d += 14) {
+        final e = math.min(len, d + 6);
+        canvas.drawLine(Offset(p.x + dx * d, p.y + dy * d), Offset(p.x + dx * e, p.y + dy * e), _stroke);
+      }
     }
-    // 6 on, 8 off
-    for (var d = 24.0; d < len; d += 14) {
-      final e = math.min(len, d + 6);
-      canvas.drawLine(Offset(p.x + dx * d, p.y + dy * d), Offset(p.x + dx * e, p.y + dy * e), _stroke);
+    if (!gun || spread <= 0.004) return;
+    _stroke
+      ..color = const Color(0x26F1EFE6)
+      ..strokeWidth = 1.2;
+    final reach = math.min(len, 420.0);
+    for (final side in const [-1, 1]) {
+      final a = ang + side * spread;
+      canvas.drawLine(
+        Offset(p.x + dirX(a) * 40, p.y + dirY(a) * 40),
+        Offset(p.x + dirX(a) * reach, p.y + dirY(a) * reach),
+        _stroke,
+      );
     }
   }
 

@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import '../ai/crew_robber.dart';
+import '../combat/shout.dart';
 import '../combat/weapons.dart';
+import '../entities/character.dart';
 import '../core/geometry.dart';
 import '../core/v2.dart';
 import '../entities/shots.dart';
@@ -51,6 +53,33 @@ abstract class CrewSim extends IndoorSim {
         r.path = null;
       }
     }
+  }
+
+  // ------------------------------------------------------------------ shout
+
+  @override
+  bool get canShout => true;
+
+  @override
+  List<(Character, bool)> hearShout() => [
+        for (final r in robbers)
+          if (!r.out && !r.surrendered && r.stun <= 0 && r.distTo(player) < Shout.range && sees(player, r)) (r, r.alert),
+      ];
+
+  @override
+  void complied(Character e) => giveUp(e as CrewRobber, 'Robber dropped the gun and put their hands up. Cuff them');
+
+  /// A robber who refuses has seen you now: they fight and the bank raises its alarm.
+  @override
+  void defied(Character e) {
+    final r = e as CrewRobber;
+    if (r.alert) return;
+    r
+      ..alert = true
+      ..mode = RobberMode.combat
+      ..lastKnown = V2(player.x, player.y)
+      ..path = null;
+    onSpotted(r);
   }
 
   void giveUp(CrewRobber r, String text) {
@@ -104,12 +133,9 @@ abstract class CrewSim extends IndoorSim {
       r.tickTimers(dt);
     }
     if (p.out) return;
-    handleWeaponInput();
-    final firing = steerPlayer(p, input, speed, dt, collide, camX: cam.x, camY: cam.y);
-    if (firing && p.cool <= 0) {
-      useWeapon(p);
-      if (p.weapon == Weapon.gun) onShotsFired();
-    }
+    handleWeaponInput(dt);
+    final firing = steerPlayer(p, input, speed, dt, collide, camX: cam.x, camY: cam.y, zoom: cam.zoom);
+    if (firing && p.cool <= 0 && useWeapon(p) && p.weapon == Weapon.gun) onShotsFired();
     batonTick(p, robbers.where((r) => !r.surrendered), (t) {
       final r = t as CrewRobber;
       r.stun = math.max(r.stun, 1.3);
@@ -139,9 +165,17 @@ abstract class CrewSim extends IndoorSim {
       if (b.team == p.team) {
         if (hitOthers != null && hitOthers(b)) return true;
         for (final r in robbers) {
-          if (r.out || r.surrendered || _d(r, b) >= r.r + 1) continue;
+          if (r.out || _d(r, b) >= r.r + 1) continue;
+          if (r.surrendered) {
+            // hands up and not yet cuffed: only the player's gun rounds stop here, and
+            // that is unauthorized force
+            if (!b.owner.isPlayer || b.kind == ShotKind.taser) continue;
+            _shootSurrendered(r, b);
+            return true;
+          }
           r.hitT = 0.18;
           hits++;
+          if (b.owner.isPlayer) markHit(r, stun: b.kind == ShotKind.taser);
           if (!r.alert) {
             r.alert = true;
             r.mode = RobberMode.combat;
@@ -165,6 +199,7 @@ abstract class CrewSim extends IndoorSim {
         p.hp -= b.dmg;
         p.hitT = 0.18;
         p.lastHit = time;
+        notePain(b.owner);
         spark(b.x, b.y, color: SparkColors.hit, n: 5);
         sfx(Sfx.hit);
         if (p.hp <= 0) {
@@ -178,6 +213,26 @@ abstract class CrewSim extends IndoorSim {
       }
       return false;
     });
+  }
+
+  /// The player's round hit [r], who had given up: logged as unauthorized force. It hurts
+  /// like any hit, and kills at 0 health.
+  void _shootSurrendered(CrewRobber r, Bullet b) {
+    r.hitT = 0.18;
+    hits++;
+    markHit(r, stun: false);
+    spark(b.x, b.y, color: SparkColors.hit, n: 5);
+    noteUnauthorized(r);
+    r.hp -= b.dmg;
+    if (r.hp <= 0) {
+      killPerson(r);
+      r
+        ..surrendered = false
+        ..tactic = null;
+      onRobberOut(r);
+    } else {
+      sfx(Sfx.hit);
+    }
   }
 
   bool _blocked(double x, double y) {

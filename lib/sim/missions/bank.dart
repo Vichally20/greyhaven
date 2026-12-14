@@ -255,6 +255,7 @@ class BankSim extends CrewSim {
         ('Silent arrests', '$silent'),
         ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),
         ('Hostages in your line of fire', '$hostageHits'),
+        if (unauthorized > 0) ('Unauthorized force', '$unauthorized'),
       ],
     );
   }

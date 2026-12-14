@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../sim/combat/shout.dart';
+import '../../sim/events.dart';
 import '../../sim/missions/bank.dart';
 import '../../sim/missions/chase.dart';
 import '../../sim/missions/player_sim.dart';
@@ -12,6 +14,7 @@ import '../../sim/missions/standoff.dart';
 import '../../sim/missions/subway.dart';
 import '../../sim/vehicles/city.dart';
 import '../grayhaven_game.dart';
+import '../input/control_layout.dart';
 import '../input/controls.dart';
 
 /// The in-mission HUD, drawn in screen space so it stays readable on small phones:
@@ -70,6 +73,9 @@ class HudPainter extends CustomPainter {
       _message(canvas, s, view, hy + 40);
     } else if (s is ChaseSim) {
       _chase(canvas, s, view, size, hx, hy);
+      if (!s.inCar) _reloadRing(canvas, s, view);
+      _shoutBubble(canvas, s, view);
+      _feedback(canvas, s, view);
       return;
     } else if (s is SubwaySim) {
       _subway(canvas, s, hx, hy);
@@ -80,12 +86,109 @@ class HudPainter extends CustomPainter {
       _raid(canvas, s, view, size, hx, hy, hpw);
       _message(canvas, s, view, view.oy + view.rect.height * 0.6, color: GhColors.blue);
     }
+    _reloadRing(canvas, s, view);
+    _shoutBubble(canvas, s, view);
+    _feedback(canvas, s, view);
     // touch sticks
     final c = game.controls;
     if (_touch && !s.over && !(s is SubwaySim && s.modal)) {
-      _stick(canvas, c.move, 96, size.height - 96, 'MOVE');
-      _stick(canvas, c.aim, size.width - 96, size.height - 96, 'AIM + FIRE');
+      _stick(canvas, c.move, ControlId.move, 'MOVE');
+      _stick(canvas, c.aim, ControlId.aim, 'AIM + FIRE');
+      _buttons(canvas, s, view);
     }
+  }
+
+  /// World px to screen px, through the game camera.
+  Offset _screen(ViewRect view, double x, double y) {
+    final cam = game.camera.viewfinder.position, z = game.camera.viewfinder.zoom;
+    return Offset(view.ox + (x - cam.x) * view.s * z, view.oy + (y - cam.y) * view.s * z);
+  }
+
+  /// Hit markers where the player's hits land, and red arcs around the player pointing
+  /// at whoever hit them (a red edge when nothing did, such as a car).
+  void _feedback(Canvas canvas, PlayerSim s, ViewRect view) {
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.max(2.5, 3.5 * view.s);
+    for (final m in s.marks) {
+      final c = _screen(view, m.x, m.y);
+      final k = m.t / HitMark.life, d = (7 + 5 * (1 - k)) * view.s;
+      final color = m.stun
+          ? const Color(0xFF8FD3FF)
+          : m.kill
+              ? GhColors.red
+              : GhColors.paper;
+      line.color = color.withValues(alpha: 0.35 + 0.65 * k);
+      canvas.drawLine(c + Offset(-d, -d), c + Offset(-d * 0.35, -d * 0.35), line);
+      canvas.drawLine(c + Offset(d, -d), c + Offset(d * 0.35, -d * 0.35), line);
+      canvas.drawLine(c + Offset(-d, d), c + Offset(-d * 0.35, d * 0.35), line);
+      canvas.drawLine(c + Offset(d, d), c + Offset(d * 0.35, d * 0.35), line);
+    }
+    if (s.pain.isEmpty) return;
+    final p = s.player, c = _screen(view, p.x, p.y);
+    final rect = view.rect;
+    final r = math.min(rect.width, rect.height) * 0.36;
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 9 * view.s;
+    var edge = 0.0;
+    for (final h in s.pain) {
+      final k = h.t / Pain.life;
+      final fx = h.fromX, fy = h.fromY;
+      if (fx == null || fy == null) {
+        edge = math.max(edge, k);
+        continue;
+      }
+      final a = math.atan2(fy - p.y, fx - p.x);
+      arc.color = GhColors.red.withValues(alpha: 0.85 * k);
+      canvas.drawArc(Rect.fromCircle(center: c, radius: r), a - 0.32, 0.64, false, arc);
+    }
+    if (edge > 0) {
+      final frame = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 14 * view.s
+        ..color = GhColors.red.withValues(alpha: 0.45 * edge);
+      canvas.drawRect(rect.deflate(7 * view.s), frame);
+    }
+  }
+
+  /// A ring around the officer that fills as a reload runs.
+  void _reloadRing(Canvas canvas, PlayerSim s, ViewRect view) {
+    final a = s.ammo, p = s.player;
+    if (!a.reloading || p.out) return;
+    final c = _screen(view, p.x, p.y);
+    final r = 26 * view.s;
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(2.5, 4 * view.s)
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0x660E100C);
+    canvas.drawCircle(c, r, ring);
+    ring.color = GhColors.amber;
+    canvas.drawArc(Rect.fromCircle(center: c, radius: r), -math.pi / 2, math.pi * 2 * a.progress, false, ring);
+  }
+
+  /// "POLICE! DROP IT!" over the player for a moment after a shout.
+  void _shoutBubble(Canvas canvas, PlayerSim s, ViewRect view) {
+    if (s.shoutT <= 0 || s.player.out) return;
+    final c = _screen(view, s.player.x, s.player.y);
+    // fades out over the last 0.3 s, in tenths so the cached label is reused
+    final a = (math.min(1.0, s.shoutT / 0.3) * 10).round() / 10;
+    final tp = _t('POLICE! DROP IT!', GhColors.ink.withValues(alpha: a), 12, FontWeight.w900);
+    final w = tp.width + 14, h = tp.height + 6;
+    final top = c.dy - 34 * view.s - h - 4;
+    final box = RRect.fromRectAndRadius(Rect.fromLTWH(c.dx - w / 2, top, w, h), const Radius.circular(5));
+    _p.color = GhColors.amber.withValues(alpha: a);
+    canvas.drawRRect(box, _p);
+    final tail = Path()
+      ..moveTo(c.dx - 5, top + h)
+      ..lineTo(c.dx + 5, top + h)
+      ..lineTo(c.dx, top + h + 6)
+      ..close();
+    canvas.drawPath(tail, _p);
+    tp.paint(canvas, Offset(c.dx - tp.width / 2, top + 3));
   }
 
   /// Touch controls show once the screen is touched, and from the start on a phone
@@ -210,17 +313,58 @@ class HudPainter extends CustomPainter {
     // touch controls: the move stick drives or runs, the aim stick only on foot
     final c = game.controls;
     if (!_touch || s.over) return;
-    _stick(canvas, c.move, 96, size.height - 96, s.inCar ? 'DRIVE' : 'RUN');
-    if (!s.inCar) _stick(canvas, c.aim, size.width - 96, size.height - 96, 'AIM + FIRE');
+    _stick(canvas, c.move, ControlId.move, s.inCar ? 'DRIVE' : 'RUN');
+    if (!s.inCar) _stick(canvas, c.aim, ControlId.aim, 'AIM + FIRE');
+    _buttons(canvas, s, view);
+  }
+
+  /// The round touch buttons the game has put on screen: the chase's BRAKE, GET OUT and
+  /// CAR, SHOUT (dim, its rim refilling, while it cools down) and HOLD BREATH with a
+  /// scoped rifle, whose rim shows the breath left. A button
+  /// the player is at or near fades, so it never hides them or their squad (the raid
+  /// starts at the left edge, right under BREATH).
+  void _buttons(Canvas canvas, PlayerSim s, ViewRect view) {
+    final c = game.controls;
+    final me = _screen(view, s.player.x, s.player.y);
     for (final b in c.buttons) {
       final on = c.pressed.containsKey(b.id);
-      _p.color = b.id == 'brake'
+      final breath = b.id == 'breath';
+      final under = (me - Offset(b.x, b.y)).distance < b.r * 2; // the squad stacks round the player
+      final fade = under && !on ? 0.3 : 1.0;
+      final shout = b.id == 'shout', ready = s.shoutCool <= 0;
+      final fill = b.id == 'brake'
           ? (on ? const Color(0x8CFF7A6B) : const Color(0x40FF7A6B))
-          : (on ? const Color(0x995FD39A) : const Color(0x4D5FD39A));
+          : breath
+              ? (s.holdingBreath ? const Color(0x998FD3FF) : const Color(0x4D8FD3FF))
+              : shout
+                  ? (!ready ? const Color(0x26F0A050) : on ? const Color(0x99F0A050) : const Color(0x4DF0A050))
+                  : (on ? const Color(0x995FD39A) : const Color(0x4D5FD39A));
+      _p.color = fill.withValues(alpha: fill.a * fade);
       canvas.drawCircle(Offset(b.x, b.y), b.r, _p);
-      _stroke.color = const Color(0x80F1EFE6);
+      _stroke.color = Color.fromRGBO(0xF1, 0xEF, 0xE6, 0.5 * fade);
       canvas.drawCircle(Offset(b.x, b.y), b.r, _stroke);
-      final tp = _t(b.label, GhColors.paper, 12, FontWeight.w800);
+      if (breath) {
+        // the rim empties as the breath runs out; red while winded
+        final rim = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..strokeCap = StrokeCap.round
+          ..color = (s.windedT > 0 ? GhColors.red : const Color(0xFF8FD3FF)).withValues(alpha: fade);
+        canvas.drawArc(Rect.fromCircle(center: Offset(b.x, b.y), radius: b.r + 5), -math.pi / 2,
+            math.pi * 2 * s.breath, false, rim);
+      }
+      if (shout && !ready) {
+        // the rim fills back up as the shout cools down
+        final rim = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..strokeCap = StrokeCap.round
+          ..color = GhColors.amber.withValues(alpha: fade);
+        canvas.drawArc(Rect.fromCircle(center: Offset(b.x, b.y), radius: b.r + 5), -math.pi / 2,
+            math.pi * 2 * (1 - s.shoutCool / Shout.cooldown), false, rim);
+      }
+      final dim = shout && !ready ? 0.5 : 1.0;
+      final tp = _t(b.label, GhColors.paper.withValues(alpha: fade * dim), breath || shout ? 11 : 12, FontWeight.w800);
       tp.paint(canvas, Offset(b.x - tp.width / 2, b.y + 1 - tp.height / 2));
     }
   }
@@ -436,7 +580,7 @@ class HudPainter extends CustomPainter {
     final scx = view.ox + vw / 2;
     for (final h in s.hostages) {
       if (h.state != HostageState.kneel) continue;
-      final sx = view.ox + (h.x - s.cam.x) * view.s, sy = view.oy + (h.y - s.cam.y) * view.s;
+      final o = _screen(view, h.x, h.y), sx = o.dx, sy = o.dy;
       if (sx > view.ox + 20 && sx < view.ox + vw - 20 && sy > view.oy + 20 && sy < view.oy + vh - 20) continue;
       // keep arrows inside the play area below the HUD rows
       final top = view.oy + 92, bot = view.oy + vh - 24, cy = (top + bot) / 2;
@@ -458,17 +602,22 @@ class HudPainter extends CustomPainter {
     ..lineTo(-5, 9)
     ..close();
 
-  void _stick(Canvas canvas, Stick? s, double fx, double fy, String label) {
-    final ox = s?.ox ?? fx, oy = s?.oy ?? fy;
+  /// A touch stick: where it rests (the Controls screen sets that and its size) until a
+  /// thumb lands on its half of the screen, then under the thumb.
+  void _stick(Canvas canvas, Stick? s, ControlId id, String label) {
+    final c = game.controls, rest = c.rest(id), r = c.layout.radius(id);
+    final ox = s?.ox ?? rest.x, oy = s?.oy ?? rest.y;
     _p.color = const Color(0x1AF1EFE6);
-    canvas.drawCircle(Offset(ox, oy), Controls.stickR, _p);
+    canvas.drawCircle(Offset(ox, oy), r, _p);
     _stroke.color = const Color(0x59F1EFE6);
-    canvas.drawCircle(Offset(ox, oy), Controls.stickR, _stroke);
+    canvas.drawCircle(Offset(ox, oy), r, _stroke);
     _p.color = const Color(0x73F1EFE6);
-    canvas.drawCircle(Offset(s?.x ?? ox, s?.y ?? oy), 24, _p);
+    canvas.drawCircle(Offset(s?.x ?? ox, s?.y ?? oy), 24 * r / Controls.stickR, _p);
     if (s == null) {
       final tp = _t(label, const Color(0xB3F1EFE6), 11, FontWeight.w700);
-      tp.paint(canvas, Offset(ox - tp.width / 2, oy + Controls.stickR + 10));
+      // under the stick, or above it when it was moved to the bottom edge
+      final below = oy + r + 10;
+      tp.paint(canvas, Offset(ox - tp.width / 2, below + tp.height <= c.screen.height ? below : oy - r - 10 - tp.height));
     }
   }
 

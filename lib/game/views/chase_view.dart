@@ -144,7 +144,7 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
     }
     if (!sim.inCar) {
       _ring(canvas, p, const Color(0xD95FD39A));
-      _a.aimLine(canvas, p, sim.firearm);
+      _a.aimLine(canvas, p, sim.firearm, spread: sim.gunSpread(p));
       _a.hitRing(canvas, p, red: true);
     }
     for (final r in sim.runners) {

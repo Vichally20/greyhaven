@@ -88,6 +88,19 @@ class Character extends V2 {
   /// Extra spread built up by holding the trigger.
   double bloom = 0;
 
+  /// Seconds the player has held a steady aim, up to [Handling.steadyTime]; 0 when not.
+  double steadyT = 0;
+
+  /// Sprinting this step (full push of the move stick, or Shift, while not aiming).
+  bool sprinting = false;
+
+  /// Aim offset in radians built up by the current burst, and shots fired in it.
+  double recoil = 0;
+  int burst = 0;
+
+  /// Scope sway in radians: where the sight has drifted from the aim (player only).
+  double sway = 0;
+
   /// Sprite frame for a dead body.
   String get deadKey => '$type/${deadPose ?? 'dead'}';
 

@@ -272,6 +272,8 @@ void main() {
         why.add('seed $seed: ${r?.result} floor ${sim.cur} left ${sim.leftInBuilding} hp ${sim.player.hp}');
       }
     }
+    // ignore: avoid_print
+    print('raid swat bot on easy: $wins/10 wins');
     expect(wins, greaterThanOrEqualTo(7), reason: why.join('\n'));
   });
 
