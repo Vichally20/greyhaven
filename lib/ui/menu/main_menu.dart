@@ -9,6 +9,7 @@ import '../widgets/menu_kit.dart';
 import 'howto_panel.dart';
 import 'loadout_panel.dart';
 import 'scene_select.dart';
+import 'settings_panel.dart';
 
 /// The main menu, over the self-driving chase: the brand and nav on the left, and the
 /// selected panel (Select scene, Loadout, How to play) on the right. Port of the web game's
@@ -97,6 +98,7 @@ class MainMenu extends StatelessWidget {
                             MenuPanel.scenes => SceneSelect(session: session, thumbs: thumbs, onStart: onStart),
                             MenuPanel.loadout => LoadoutPanel(session: session),
                             MenuPanel.howto => const HowtoPanel(),
+                            MenuPanel.settings => SettingsPanel(session: session),
                           },
                         ),
                       ),
@@ -144,23 +146,7 @@ class _Nav extends StatelessWidget {
             ],
           ),
           SizedBox(height: gap),
-          Row(
-            children: [
-              Expanded(
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: session.muted,
-                  builder: (context, muted, _) => _NavButton(muted ? 'Sound: off' : 'Sound: on', compact: true, onTap: session.toggleMute),
-                ),
-              ),
-              SizedBox(width: gap),
-              Expanded(
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: session.vibrate,
-                  builder: (context, on, _) => _NavButton(on ? 'Vibrate: on' : 'Vibrate: off', compact: true, onTap: session.toggleVibrate),
-                ),
-              ),
-            ],
-          ),
+          _NavButton('Settings', pressed: panel == MenuPanel.settings, onTap: () => session.menuPanel.value = MenuPanel.settings),
         ],
       ),
     );

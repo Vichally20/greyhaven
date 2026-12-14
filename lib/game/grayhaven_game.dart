@@ -10,8 +10,12 @@ import 'package:flutter/services.dart';
 import '../app/session.dart';
 import '../services/audio_service.dart';
 import '../sim/combat/combat_sim.dart';
+import '../sim/combat/faction.dart';
+import '../sim/combat/radio.dart';
 import '../sim/core/fixed_step.dart';
+import '../sim/entities/character.dart';
 import '../sim/core/follow_cam.dart';
+import '../sim/combat/suppression.dart';
 import '../sim/combat/weapons.dart';
 import '../sim/events.dart';
 import '../sim/missions/bank.dart';
@@ -24,6 +28,7 @@ import '../sim/missions/subway.dart';
 import '../sim/simulation.dart';
 import 'input/control_layout.dart';
 import 'input/controls.dart';
+import 'sprites/attire.dart';
 import 'sprites/sprite_atlas.dart';
 import 'perf_meter.dart';
 import 'views/chase_view.dart';
@@ -49,6 +54,10 @@ typedef SubwayUi = ({
 /// What the raid's squad bar and door / stairs panel show; null outside the raid and docks.
 typedef RaidUi = ({RaidPanel? panel, int cur, int floors, bool docks});
 
+/// What the radio shows: open or closed, the last messages, whether any came in unseen,
+/// and the one-off favours already used.
+typedef RadioUi = ({bool open, List<RadioLine> lines, bool unread, Set<Phrase> spent, int seq});
+
 /// Scale applied to character frames (80 px) and car frames, same as the web game.
 const double charScale = 1.1, carScale = 0.9;
 
@@ -73,6 +82,13 @@ class GrayhavenGame extends FlameGame {
   final ValueNotifier<int> frame = ValueNotifier(0);
 
   late final SpriteAtlas characters;
+
+  /// The criminals' frames recoloured in each faction's clothes.
+  Map<Faction, SpriteAtlas> crewAtlases = const {};
+
+  /// The atlas to draw [c] from: criminals wear [faction]'s clothes.
+  SpriteAtlas atlasFor(Character c, Faction faction) =>
+      c.team == Team.robber ? crewAtlases[faction] ?? characters : characters;
   late final SpriteAtlas vehicles;
   late final Map<String, dynamic> bankMap, standoffMap, chaseMap, subwayMap, raidMap, docksMap;
 
@@ -102,6 +118,7 @@ class GrayhavenGame extends FlameGame {
   Future<void> onLoad() async {
     images.prefix = 'assets/';
     characters = await SpriteAtlas.load(this, 'sprites/characters.json');
+    crewAtlases = await Attire.build(characters, images.fromCache('sprites/characters.png'));
     vehicles = await SpriteAtlas.load(this, 'sprites/vehicles.json');
     bankMap = await assets.readJson('maps/bank.json');
     standoffMap = await assets.readJson('maps/standoff.json');
@@ -210,6 +227,8 @@ class GrayhavenGame extends FlameGame {
       final w = session.weapon.value;
       s.player.weapon = s is SubwaySim && w == Weapon.gun ? Weapon.taser : w;
       session.held.value = _lastHeld = s.player.weapon;
+      s.wear(session.armour.value);
+      s.rollFaction(); // who the criminals are this time, named in a message
       _lastPains = 0;
       _wasDown = false;
       session.ammo.value = (mag: s.ammo.mag, size: s.firearm.mag, spare: s.ammo.reserve, reloading: false);
@@ -220,12 +239,16 @@ class GrayhavenGame extends FlameGame {
       ..reset()
       ..buttons = const []
       ..aimAllowed = true
-      ..missionKey = s is SubwaySim
+      ..missionKey = _missionKeys(s is SubwaySim
           ? _subwayKey
           : s is RaidSim
               ? _raidKey
-              : null
+              : null)
       ..enabled = true;
+    _radioOpen = false;
+    _radioSeen = 0;
+    radioUi.value = null;
+    refreshRadioUi();
     refreshSubwayUi();
     refreshRaidUi();
     session.screen.value = Screen.playing;
@@ -272,14 +295,24 @@ class GrayhavenGame extends FlameGame {
       _camPos.setValues(s.cam.x.roundToDouble(), s.cam.y.roundToDouble());
       zoom = s.cam.zoom;
     } else if (s is ChaseSim) {
-      // crashes shake the view by up to half the shake amount each way
-      final sh = s.shake;
+      // crashes shake the view by up to half the shake amount each way (unless turned off)
+      final sh = session.shake.value ? s.shake : 0.0;
       _camPos.setValues(
         s.camX.roundToDouble() + (_shake.nextDouble() * 2 - 1) * sh * 0.5,
         s.camY.roundToDouble() + (_shake.nextDouble() * 2 - 1) * sh * 0.5,
       );
+    } else if (s is StandoffSim) {
+      // a fixed view; it only moves to shake
+      _camPos.setValues(0, 0);
     } else {
       return;
+    }
+    // rounds cracking past the player shake the view (suppression)
+    if (s is PlayerSim && session.shake.value) {
+      final k = s.player.suppression * Suppress.shake;
+      if (k > 0.2) {
+        _camPos.setValues(_camPos.x + (_shake.nextDouble() * 2 - 1) * k, _camPos.y + (_shake.nextDouble() * 2 - 1) * k);
+      }
     }
     // Viewfinder.position returns a copy, so it has to be assigned, not changed in place.
     camera.viewfinder.position = _camPos;
@@ -333,6 +366,81 @@ class GrayhavenGame extends FlameGame {
         if (s.panel == RaidPanel.stairs) s.changeFloor(-1);
     }
     refreshRaidUi();
+  }
+
+  // ------------------------------------------------------------------ radio
+
+  /// The radio's state for the walkie button and panel (phase 2 "Radio panel").
+  final ValueNotifier<RadioUi?> radioUi = ValueNotifier(null);
+  bool _radioOpen = false;
+  int _radioSeen = 0;
+
+  /// Opens or closes the radio panel.
+  void toggleRadio() {
+    final s = sim;
+    if (s is! PlayerSim || s.over) return;
+    _radioOpen = !_radioOpen;
+    refreshRadioUi();
+  }
+
+  /// Sends [p] and closes the panel.
+  void radioPick(Phrase p) {
+    final s = sim;
+    if (s is! PlayerSim || s.over) return;
+    s.radioSay(p);
+    _radioOpen = false;
+    refreshRadioUi();
+    if (s is RaidSim) refreshRaidUi();
+  }
+
+  /// Publishes the radio's state, only when it changed.
+  void refreshRadioUi() {
+    final s = sim;
+    if (s is! PlayerSim || s.over || (s is ChaseSim && s.demo)) {
+      if (radioUi.value != null) radioUi.value = null;
+      return;
+    }
+    if (_radioOpen) _radioSeen = s.radioSeq;
+    final log = s.radioLog;
+    final unread = s.radioSeq > _radioSeen && log.isNotEmpty && !log.last.mine;
+    final now = radioUi.value;
+    if (now != null && now.open == _radioOpen && now.seq == s.radioSeq && now.unread == unread) return;
+    radioUi.value = (
+      open: _radioOpen,
+      lines: log.length > 4 ? log.sublist(log.length - 4) : List.of(log),
+      unread: unread,
+      spent: Set.of(s.radioSpent),
+      seq: s.radioSeq,
+    );
+  }
+
+  /// Radio keys first (C opens it; while open, 1-9, 0, - and = send a phrase), then the
+  /// scene's own keys.
+  bool Function(LogicalKeyboardKey) _missionKeys(bool Function(LogicalKeyboardKey)? scene) =>
+      (k) => _radioKey(k) || (scene?.call(k) ?? false);
+
+  static const _phraseKeys = [
+    LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9, LogicalKeyboardKey.digit0, LogicalKeyboardKey.minus, LogicalKeyboardKey.equal,
+  ];
+
+  bool _radioKey(LogicalKeyboardKey k) {
+    final s = sim;
+    if (s is! PlayerSim || s.over) return false;
+    if (k == LogicalKeyboardKey.keyC) {
+      toggleRadio();
+      return true;
+    }
+    if (!_radioOpen) return false;
+    if (k == LogicalKeyboardKey.escape) {
+      toggleRadio();
+      return true;
+    }
+    final i = _phraseKeys.indexOf(k);
+    if (i < 0) return false;
+    radioPick(Phrase.values[i]);
+    return true;
   }
 
   /// The raid's keys: F follow, H hold, B breach, K kick, E open the door or go up, Z down.
@@ -412,6 +520,10 @@ class GrayhavenGame extends FlameGame {
     return [
       if (s.canShout) _button(ControlId.shout, 'SHOUT'),
       if (_scopeInHand(s)) _button(ControlId.breath, 'BREATH'),
+      // in cover with the gun: fire over it without looking
+      if (s.cover != null && s.player.weapon == Weapon.gun) _button(ControlId.blind, 'BLIND'),
+      // hurt or wounded, with a bandage left: hold to put it on
+      if (s.canBandage) _button(ControlId.bandage, 'BANDAGE'),
     ];
   }
 
@@ -472,6 +584,7 @@ class GrayhavenGame extends FlameGame {
       _syncCamera();
       if (s is SubwaySim) refreshSubwayUi();
       if (s is RaidSim) refreshRaidUi();
+      refreshRadioUi();
     }
     super.update(dt);
     frame.value++;

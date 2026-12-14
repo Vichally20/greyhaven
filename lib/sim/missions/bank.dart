@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../ai/crew_robber.dart';
+import '../combat/faction.dart';
+import '../combat/radio.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
 import '../core/follow_cam.dart';
@@ -121,7 +123,9 @@ class BankSim extends CrewSim {
   void raiseAlarm(String text) {
     if (alarm) return;
     alarm = true;
+    _alarmPending = -1;
     toast(text, 2.2);
+    radioIn('Dispatch', Phrase.status, "The alarm's ringing inside.");
     for (final r in robbers) {
       if (!r.out && !r.surrendered && !r.vault && !r.alert) {
         r
@@ -135,7 +139,41 @@ class BankSim extends CrewSim {
   @override
   void onSpotted(CrewRobber r) {
     super.onSpotted(r);
+    if (spent(Phrase.lockdown) && !alarm) {
+      // "Lock it down": the cameras are cut, so the alarm is slow to go off
+      if (_alarmPending < 0) _alarmPending = Radio.alarmDelay;
+      return;
+    }
     raiseAlarm('You were spotted! The alarm is going off');
+  }
+
+  /// Seconds until a slowed alarm goes off, or -1.
+  double _alarmPending = -1;
+
+  // ------------------------------------------------------------------ radio
+
+  @override
+  String statusReport() {
+    final free = robbers.where((r) => !r.out && !r.surrendered).length;
+    final vault = vaultSecured ? 'vault secured' : '${vaultT.ceil()} s on the vault';
+    return '$free robbers free, $rescued of ${hostages.length} hostages out, $vault.';
+  }
+
+  @override
+  (String, String) hearRadio(Phrase p) {
+    switch (p) {
+      case Phrase.backup:
+        if (vaultSecured) return ('Dispatch', 'The vault is safe. Units holding outside.');
+        if (!spend(p)) return ('Dispatch', 'Units are already blocking their van.');
+        vaultT += Radio.vaultDelay;
+        return ('Dispatch', 'Units are blocking their van: ${Radio.vaultDelay.round()} more seconds on the vault.');
+      case Phrase.lockdown:
+        if (alarm) return ('Dispatch', 'Too late, the alarm is already ringing.');
+        if (!spend(p)) return ('Dispatch', 'The cameras are already cut.');
+        return ('Dispatch', 'Cameras cut. The alarm will be slow to go off.');
+      default:
+        return super.hearRadio(p);
+    }
   }
 
   @override
@@ -166,7 +204,17 @@ class BankSim extends CrewSim {
       _vaultMsgT -= dt;
       if (_vaultMsgT < 0 && !over) toast('Vault secured! The timer has stopped', 2);
     }
-    if (robbers.any((r) => r.vault && !r.out)) vaultT = math.max(0, vaultT - dt);
+    if (robbers.any((r) => r.vault && !r.out)) {
+      final was = vaultT;
+      vaultT = math.max(0, vaultT - dt);
+      for (final left in const [60.0, 30.0]) {
+        if (was > left && vaultT <= left) radioIn('Dispatch', Phrase.status, '${left.round()} s left on the vault.');
+      }
+    }
+    if (_alarmPending >= 0 && !alarm) {
+      _alarmPending -= dt;
+      if (_alarmPending < 0) raiseAlarm('You were spotted! The alarm is going off');
+    }
     if (alarm) {
       alarmT -= dt;
       if (alarmT <= 0) {
@@ -256,6 +304,7 @@ class BankSim extends CrewSim {
         ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),
         ('Hostages in your line of fire', '$hostageHits'),
         if (unauthorized > 0) ('Unauthorized force', '$unauthorized'),
+        if (faction != Faction.none) ('Crew', faction.label),
       ],
     );
   }

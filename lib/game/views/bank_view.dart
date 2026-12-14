@@ -84,7 +84,7 @@ class BankView extends Component with HasGameReference<GrayhavenGame> {
 
   @override
   void render(Canvas canvas) {
-    final p = sim.player, f = sim.firearm, atlas = game.characters;
+    final p = sim.player, f = sim.firearm;
     final camX = sim.cam.x.roundToDouble(), camY = sim.cam.y.roundToDouble();
     _fill.color = const Color(0xFF1A1C18);
     canvas.drawRect(Rect.fromLTWH(camX - 10, camY - 10, sim.cam.w + 20, sim.cam.h + 20), _fill);
@@ -124,12 +124,13 @@ class BankView extends Component with HasGameReference<GrayhavenGame> {
       } else {
         key = frameKey(c);
       }
-      atlas.draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.isPlayer && c.out ? 0.45 : 1);
+      game.atlasFor(c, sim.faction).draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.isPlayer && c.out ? 0.45 : 1);
     }
 
     for (final r in sim.robbers) {
       _a.hitRing(canvas, r);
       _a.stun(canvas, r, sim.time);
+      _a.pinnedMark(canvas, r);
       if (r.dead) {
         _a.bodyTag(canvas, r, 'DEAD', const Color(0xFFC9C4B5));
       } else if (r.out) {

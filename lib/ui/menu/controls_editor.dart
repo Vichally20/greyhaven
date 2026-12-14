@@ -29,6 +29,7 @@ class _ControlsEditorState extends State<ControlsEditor> {
         ControlId.aim => 'AIM + FIRE',
         ControlId.enter => 'CAR',
         ControlId.exit => 'GET OUT',
+        ControlId.blind => 'BLIND',
         _ => id.label.toUpperCase(),
       };
 
@@ -124,7 +125,7 @@ class _ControlsEditorState extends State<ControlsEditor> {
             Text(
               _car
                   ? 'Drag a control to move it. Tap one to change its size.'
-                  : 'Drag a control to move it. Tap one to change its size. The sticks appear wherever your thumb lands on their half of the screen; this sets where they rest and how big they are. Breath shows with the sniper rifle, Car next to the chase car.',
+                  : 'Drag a control to move it. Tap one to change its size. The sticks appear wherever your thumb lands on their half of the screen; this sets where they rest and how big they are. Breath shows with the sniper rifle, Blind when you are in cover, Car next to the chase car.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: short ? 12 : 13, color: MenuColors.soft),
             )
@@ -257,6 +258,9 @@ class _ControlPainter extends CustomPainter {
           ControlId.shout => const Color(0x4DF0A050),
           ControlId.breath => const Color(0x4D8FD3FF),
           ControlId.brake => const Color(0x40FF7A6B),
+          ControlId.blind => const Color(0x40D8D4C4),
+          ControlId.bandage => const Color(0x4DF4F1E8),
+          ControlId.radio => const Color(0x4DF0C060),
           _ => const Color(0x4D5FD39A),
         };
         canvas.drawCircle(c, r, fill);

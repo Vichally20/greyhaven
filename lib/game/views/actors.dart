@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/painting.dart';
 
+import '../../sim/combat/suppression.dart';
 import '../../sim/combat/weapons.dart';
 import '../../sim/core/angles.dart';
 import '../../sim/entities/character.dart';
@@ -100,16 +101,45 @@ class ActorPainter {
     tp.paint(canvas, Offset(c.x - tp.width / 2, c.y + 30 - tp.height / 2));
   }
 
+  final Path _pinned = Path();
+  final Paint _chevron = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..color = const Color(0xFFB8C4CC);
+  final Paint _chevronBack = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 5.5
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..color = const Color(0xCC1A1D20);
+
+  /// Pinned down by near misses: a chevron pointing down over the head.
+  void pinnedMark(Canvas canvas, Character c) {
+    if (c.out || c.suppression < Suppress.pin) return;
+    _pinned
+      ..reset()
+      ..moveTo(c.x - 7, c.y - 40)
+      ..lineTo(c.x, c.y - 33)
+      ..lineTo(c.x + 7, c.y - 40);
+    canvas
+      ..drawPath(_pinned, _chevronBack)
+      ..drawPath(_pinned, _chevron);
+  }
+
   /// A mark over a head: "!" (spotted you) or "?" (wavering).
   void headMark(Canvas canvas, Character c, String text, Color color) {
     final tp = _label(text, color, text == '!' ? 20 : 16, FontWeight.w800);
     tp.paint(canvas, Offset(c.x - tp.width / 2, c.y - 30 - tp.height * 0.8));
   }
 
-  /// Red bar over a fighter who will not surrender, "?" over one who is wavering.
+  /// A down chevron over someone pinned by near misses; red bar over a fighter who will
+  /// not surrender, "?" over one who is wavering.
   /// Port of `drawIntent`.
   void intent(Canvas canvas, Character c) {
     if (c.dead || c.out || c.surrendered || c.cuffed) return;
+    pinnedMark(canvas, c);
     if (c.bloodlust >= bloodlustFighter && c.alert) {
       _fill.color = const Color(0xFFFF5A4A);
       canvas.drawRect(Rect.fromLTWH(c.x - 7, c.y - 28, 14, 3), _fill);

@@ -42,8 +42,9 @@ Stop and ask instead of moving on when:
 After each feature, give a short report (what was built, what was tested, anything not
 seen on the emulator), then carry on with the next one.
 
-Mission ratings (S to D, phase 1) were skipped at the user's request. Do not build
-them unless asked.
+Mission ratings (S to D, phase 1) and Sound and darkness (phase 2 row 4) were skipped
+at the user's request. Do not build them unless asked; the phase 2 loop counts them as
+done.
 
 ## Standing rules
 

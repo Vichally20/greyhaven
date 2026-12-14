@@ -133,7 +133,7 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
   @override
   void render(Canvas canvas) {
     if (_bgs.isEmpty) return;
-    final f = sim.floor, p = sim.player, atlas = game.characters;
+    final f = sim.floor, p = sim.player;
     final camX = sim.cam.x.roundToDouble(), camY = sim.cam.y.roundToDouble();
     _fill.color = const Color(0xFF1A1C18);
     canvas.drawRect(Rect.fromLTWH(camX - 10, camY - 10, sim.cam.w + 20, sim.cam.h + 20), _fill);
@@ -208,7 +208,7 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
         key = frameKey(c);
       }
       final downed = c is SquadMate && c.downed && !c.dead;
-      atlas.draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: downed ? 0.85 : 1);
+      game.atlasFor(c, sim.faction).draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: downed ? 0.85 : 1);
     }
 
     for (final c in _sorted) {

@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../sim/combat/cover.dart';
 import '../../sim/combat/shout.dart';
+import '../../sim/combat/wounds.dart';
 import '../../sim/events.dart';
 import '../../sim/missions/bank.dart';
 import '../../sim/missions/chase.dart';
@@ -37,7 +39,10 @@ class HudPainter extends CustomPainter {
     if (cached != null) return cached;
     if (_text.length > 64) _text.clear(); // the timer label changes every second
     return _text[key] = TextPainter(
-      text: TextSpan(text: s, style: TextStyle(color: c, fontSize: size, fontWeight: w, letterSpacing: 0.3)),
+      text: TextSpan(
+        text: s,
+        style: TextStyle(color: c, fontSize: size, fontWeight: w, letterSpacing: 0.3),
+      ),
       textDirection: TextDirection.ltr,
     )..layout();
   }
@@ -66,8 +71,13 @@ class HudPainter extends CustomPainter {
       final hpw = math.max(90.0, math.min(180.0, size.width * 0.14));
       _health(canvas, s, hx, hy, hpw);
       final left = s.robbers.where((r) => !r.out).length;
-      final line = _t('ROBBERS LEFT $left/${s.robbers.length}  ·  ${s.time.floor()}s', GhColors.paper, 15, FontWeight.w800);
-      final lx = hx + hpw + 74 + 8;
+      final line = _t(
+        'ROBBERS LEFT $left/${s.robbers.length}  ·  ${s.time.floor()}s',
+        GhColors.paper,
+        15,
+        FontWeight.w800,
+      );
+      final lx = hx + _healthW + 8;
       _box(canvas, lx, hy, line.width + 28, 32);
       _left(canvas, line, lx + 14, hy + 16.5);
       _message(canvas, s, view, hy + 40);
@@ -86,6 +96,7 @@ class HudPainter extends CustomPainter {
       _raid(canvas, s, view, size, hx, hy, hpw);
       _message(canvas, s, view, view.oy + view.rect.height * 0.6, color: GhColors.blue);
     }
+    _coverEdge(canvas, s, view);
     _reloadRing(canvas, s, view);
     _shoutBubble(canvas, s, view);
     _feedback(canvas, s, view);
@@ -117,8 +128,8 @@ class HudPainter extends CustomPainter {
       final color = m.stun
           ? const Color(0xFF8FD3FF)
           : m.kill
-              ? GhColors.red
-              : GhColors.paper;
+          ? GhColors.red
+          : GhColors.paper;
       line.color = color.withValues(alpha: 0.35 + 0.65 * k);
       canvas.drawLine(c + Offset(-d, -d), c + Offset(-d * 0.35, -d * 0.35), line);
       canvas.drawLine(c + Offset(d, -d), c + Offset(d * 0.35, -d * 0.35), line);
@@ -171,6 +182,23 @@ class HudPainter extends CustomPainter {
   }
 
   /// "POLICE! DROP IT!" over the player for a moment after a shout.
+  /// In cover: a bar along the face the player is against, green while crouched and
+  /// hidden, amber while leaning out (or firing blind).
+  void _coverEdge(Canvas canvas, PlayerSim s, ViewRect view) {
+    final c = s.cover;
+    if (c == null || s.player.out) return;
+    final (x1, y1, x2, y2) = coverEdge(c, s.player.x, s.player.y, 46);
+    // just outside the face, on the player's side
+    final a = _screen(view, x1 + c.nx * 3, y1 + c.ny * 3), b = _screen(view, x2 + c.nx * 3, y2 + c.ny * 3);
+    final hidden = s.ducked && !s.blindFiring;
+    final bar = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.max(3, 5 * view.s)
+      ..color = (hidden ? GhColors.green : GhColors.amber).withValues(alpha: 0.85);
+    canvas.drawLine(a, b, bar);
+  }
+
   void _shoutBubble(Canvas canvas, PlayerSim s, ViewRect view) {
     if (s.shoutT <= 0 || s.player.out) return;
     final c = _screen(view, s.player.x, s.player.y);
@@ -201,27 +229,48 @@ class HudPainter extends CustomPainter {
   Color _hpColor(double hp) => hp > 0.5
       ? GhColors.green
       : hp > 0.25
-          ? GhColors.amber
-          : GhColors.red;
+      ? GhColors.amber
+      : GhColors.red;
 
   /// Speed or ON FOOT, health, the escape meter and targets, the minimap, arrows to
   /// targets off screen, the message line, and the sticks and buttons. Port of `chaseHUD`.
   void _chase(Canvas canvas, ChaseSim s, ViewRect view, Size size, double hx, double hy) {
     final p = s.player, vx0 = view.ox, vy0 = view.oy, vw = view.rect.width, vh = view.rect.height;
     _box(canvas, hx, hy, 118, 32);
-    _left(canvas, _t(s.inCar ? '${(s.pcar.speed / pxm * 3.6).round()} km/h' : 'ON FOOT', GhColors.paper, 15, FontWeight.w800),
-        hx + 12, hy + 16.5);
+    _left(
+      canvas,
+      _t(s.inCar ? '${(s.pcar.speed / pxm * 3.6).round()} km/h' : 'ON FOOT', GhColors.paper, 15, FontWeight.w800),
+      hx + 12,
+      hy + 16.5,
+    );
+    var by = hy + 38;
+    // your car's health, once it has taken damage (phase 2 "Destructible cars")
+    final car = s.pcar.hull;
+    if (s.inCar && car.hp < car.max) {
+      _box(canvas, hx, by, 118, 18);
+      _left(canvas, _t('CAR', GhColors.muted, 9, FontWeight.w800), hx + 7, by + 9);
+      final hp = car.share;
+      _p.color = const Color(0xFF2C3027);
+      canvas.drawRect(Rect.fromLTWH(hx + 32, by + 6, 78, 6), _p);
+      _p.color = _hpColor(hp);
+      canvas.drawRect(Rect.fromLTWH(hx + 32, by + 6, 78 * hp, 6), _p);
+      by += 22;
+    }
     if (!s.inCar || p.hp < p.maxhp) {
-      _box(canvas, hx, hy + 38, 118, 18);
+      _box(canvas, hx, by, 118, 18);
       final hp = (p.hp / p.maxhp).clamp(0.0, 1.0);
       _p.color = const Color(0xFF2C3027);
-      canvas.drawRect(Rect.fromLTWH(hx + 8, hy + 44, 102, 6), _p);
+      canvas.drawRect(Rect.fromLTWH(hx + 8, by + 6, 102, 6), _p);
       _p.color = _hpColor(hp);
-      canvas.drawRect(Rect.fromLTWH(hx + 8, hy + 44, 102 * hp, 6), _p);
+      canvas.drawRect(Rect.fromLTWH(hx + 8, by + 6, 102 * hp, 6), _p);
     }
 
     // escape meter: how far the furthest target is, out of 700 m
-    final targets = s.targets, live = [for (final t in targets) if (t.d != null) t];
+    final targets = s.targets,
+        live = [
+          for (final t in targets)
+            if (t.d != null) t,
+        ];
     final far = live.isEmpty ? 0.0 : live.map((t) => t.d!).reduce(math.max);
     final tx = hx + 126, tw = math.min(330.0, size.width * 0.36);
     _box(canvas, tx, hy, tw, 32);
@@ -232,8 +281,8 @@ class HudPainter extends CustomPainter {
     _p.color = frac < 0.5
         ? GhColors.green
         : frac < 0.8
-            ? GhColors.amber
-            : GhColors.red;
+        ? GhColors.amber
+        : GhColors.red;
     canvas.drawRect(Rect.fromLTWH(mx, hy + 11, mw * frac, 10), _p);
     final dist = _t('${far.round()}/${escapeM.round()} m', GhColors.paper, 14, FontWeight.w800);
     _left(canvas, dist, tx + tw - 8 - dist.width, hy + 16.5);
@@ -243,11 +292,12 @@ class HudPainter extends CustomPainter {
       _p.color = t.status == 'arrested'
           ? GhColors.green
           : t.status == 'got away'
-              ? GhColors.muted
-              : GhColors.red;
+          ? GhColors.muted
+          : GhColors.red;
       canvas.drawCircle(Offset(tx + 10, y + 10.5), 4, _p);
       final d = t.d;
-      final text = '${t.label}: ${d != null ? '${d.round()} m' : ''}${t.status.isNotEmpty ? '${d != null ? ' · ' : ''}${t.status}' : ''}';
+      final text =
+          '${t.label}: ${d != null ? '${d.round()} m' : ''}${t.status.isNotEmpty ? '${d != null ? ' · ' : ''}${t.status}' : ''}';
       _left(canvas, _t(text, GhColors.paper, 12, FontWeight.w600), tx + 20, y + 11);
     }
 
@@ -334,11 +384,19 @@ class HudPainter extends CustomPainter {
       final shout = b.id == 'shout', ready = s.shoutCool <= 0;
       final fill = b.id == 'brake'
           ? (on ? const Color(0x8CFF7A6B) : const Color(0x40FF7A6B))
+          : b.id == 'blind'
+          ? (on ? const Color(0x99D8D4C4) : const Color(0x40D8D4C4))
+          : b.id == 'bandage'
+          ? (on ? const Color(0x99F4F1E8) : const Color(0x4DF4F1E8))
           : breath
-              ? (s.holdingBreath ? const Color(0x998FD3FF) : const Color(0x4D8FD3FF))
-              : shout
-                  ? (!ready ? const Color(0x26F0A050) : on ? const Color(0x99F0A050) : const Color(0x4DF0A050))
-                  : (on ? const Color(0x995FD39A) : const Color(0x4D5FD39A));
+          ? (s.holdingBreath ? const Color(0x998FD3FF) : const Color(0x4D8FD3FF))
+          : shout
+          ? (!ready
+                ? const Color(0x26F0A050)
+                : on
+                ? const Color(0x99F0A050)
+                : const Color(0x4DF0A050))
+          : (on ? const Color(0x995FD39A) : const Color(0x4D5FD39A));
       _p.color = fill.withValues(alpha: fill.a * fade);
       canvas.drawCircle(Offset(b.x, b.y), b.r, _p);
       _stroke.color = Color.fromRGBO(0xF1, 0xEF, 0xE6, 0.5 * fade);
@@ -350,8 +408,13 @@ class HudPainter extends CustomPainter {
           ..strokeWidth = 4
           ..strokeCap = StrokeCap.round
           ..color = (s.windedT > 0 ? GhColors.red : const Color(0xFF8FD3FF)).withValues(alpha: fade);
-        canvas.drawArc(Rect.fromCircle(center: Offset(b.x, b.y), radius: b.r + 5), -math.pi / 2,
-            math.pi * 2 * s.breath, false, rim);
+        canvas.drawArc(
+          Rect.fromCircle(center: Offset(b.x, b.y), radius: b.r + 5),
+          -math.pi / 2,
+          math.pi * 2 * s.breath,
+          false,
+          rim,
+        );
       }
       if (shout && !ready) {
         // the rim fills back up as the shout cools down
@@ -360,12 +423,41 @@ class HudPainter extends CustomPainter {
           ..strokeWidth = 4
           ..strokeCap = StrokeCap.round
           ..color = GhColors.amber.withValues(alpha: fade);
-        canvas.drawArc(Rect.fromCircle(center: Offset(b.x, b.y), radius: b.r + 5), -math.pi / 2,
-            math.pi * 2 * (1 - s.shoutCool / Shout.cooldown), false, rim);
+        canvas.drawArc(
+          Rect.fromCircle(center: Offset(b.x, b.y), radius: b.r + 5),
+          -math.pi / 2,
+          math.pi * 2 * (1 - s.shoutCool / Shout.cooldown),
+          false,
+          rim,
+        );
+      }
+      if (b.id == 'bandage') {
+        // the rim fills while the bandage goes on; the count left below the label
+        if (s.bandaging) {
+          final rim = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 4
+            ..strokeCap = StrokeCap.round
+            ..color = GhColors.green.withValues(alpha: fade);
+          canvas.drawArc(
+            Rect.fromCircle(center: Offset(b.x, b.y), radius: b.r + 5),
+            -math.pi / 2,
+            math.pi * 2 * (s.bandageT / Wounds.bandageTime).clamp(0.0, 1.0),
+            false,
+            rim,
+          );
+        }
+        final n = _t('${s.bandages} LEFT', GhColors.paper.withValues(alpha: 0.75 * fade), 9, FontWeight.w700);
+        n.paint(canvas, Offset(b.x - n.width / 2, b.y + 9));
       }
       final dim = shout && !ready ? 0.5 : 1.0;
-      final tp = _t(b.label, GhColors.paper.withValues(alpha: fade * dim), breath || shout ? 11 : 12, FontWeight.w800);
-      tp.paint(canvas, Offset(b.x - tp.width / 2, b.y + 1 - tp.height / 2));
+      final tp = _t(
+        b.label,
+        GhColors.paper.withValues(alpha: fade * dim),
+        breath || shout || b.id == 'blind' || b.id == 'bandage' ? 11 : 12,
+        FontWeight.w800,
+      );
+      tp.paint(canvas, Offset(b.x - tp.width / 2, b.y + (b.id == 'bandage' ? -4 : 1) - tp.height / 2));
     }
   }
 
@@ -375,8 +467,39 @@ class HudPainter extends CustomPainter {
     ..lineTo(-6, 11)
     ..close();
 
+  /// Width of the health box as last drawn (it grows with plates and wounds), so the
+  /// boxes to its right sit after it.
+  double _healthW = 0;
+
+  /// HEALTH and its bar, then a pip per armour plate (the outer one empties as it soaks
+  /// damage) and a red LEG / ARM tag per wound.
   void _health(Canvas canvas, PlayerSim s, double hx, double hy, double hpw) {
-    _box(canvas, hx, hy, hpw + 74, 32);
+    final p = s.player;
+    final tags = [if (p.legHit) 'LEG', if (p.armHit) 'ARM'];
+    var extra = 0.0;
+    if (p.plates > 0) extra += 6 + p.plates * 13;
+    for (final t in tags) {
+      extra += 8 + _t(t, GhColors.red, 11, FontWeight.w800).width;
+    }
+    _healthW = hpw + 74 + extra;
+    _box(canvas, hx, hy, _healthW, 32);
+    var x = hx + 64 + hpw + 10;
+    for (var i = 0; i < p.plates; i++) {
+      final r = Rect.fromLTWH(x, hy + 9, 9, 14);
+      // the outer (last) plate shows what it has left
+      final left = i == p.plates - 1 ? 1 - p.plateWear / Wounds.plateHold : 1.0;
+      _p.color = const Color(0xFF2C3027);
+      canvas.drawRect(r, _p);
+      _p.color = const Color(0xFF9FB6CC);
+      canvas.drawRect(Rect.fromLTRB(r.left, r.bottom - r.height * left, r.right, r.bottom), _p);
+      x += 13;
+    }
+    if (p.plates > 0) x += 4;
+    for (final t in tags) {
+      final tp = _t(t, GhColors.red, 11, FontWeight.w800);
+      _left(canvas, tp, x, hy + 16.5);
+      x += tp.width + 8;
+    }
     _left(canvas, _t('HEALTH', GhColors.muted, 12, FontWeight.w700), hx + 10, hy + 16.5);
     _p.color = const Color(0xFF2C3027);
     canvas.drawRect(Rect.fromLTWH(hx + 64, hy + 10, hpw, 12), _p);
@@ -384,8 +507,8 @@ class HudPainter extends CustomPainter {
     _p.color = hp > 0.5
         ? GhColors.green
         : hp > 0.25
-            ? GhColors.amber
-            : GhColors.red;
+        ? GhColors.amber
+        : GhColors.red;
     canvas.drawRect(Rect.fromLTWH(hx + 64, hy + 10, hpw * hp, 12), _p);
   }
 
@@ -407,7 +530,7 @@ class HudPainter extends CustomPainter {
   void _raid(Canvas canvas, RaidSim s, ViewRect view, Size size, double hx, double hy, double hpw) {
     final all = s.allEnemies.toList(), done = all.where((e) => e.cuffed || e.dead).length;
     final civs = s.allCivs.toList(), freed = civs.where((c) => c.state != CivState.kneel && !c.dead).length;
-    final ox = hx + hpw + 82;
+    final ox = hx + _healthW + 8;
     final lab = _t(
       '${s.docks ? 'ASH BAY' : '${s.cur + 1}F'}  ·  SUSPECTS ${all.length - done}  ·  ${s.docks ? 'WORKERS' : 'CIVILIANS'} $freed/${civs.length}',
       GhColors.paper,
@@ -424,18 +547,18 @@ class HudPainter extends CustomPainter {
       final st = m.dead
           ? 'KIA'
           : m.downed
-              ? 'DOWN ${m.bleed.ceil()}s'
-              : m.floor != s.cur
-                  ? '${m.floor + 1}F'
-                  : t != null
-                      ? switch (t.kind) {
-                          TaskKind.cuff => 'CUFFING',
-                          TaskKind.stack => 'STACKED',
-                          TaskKind.entry => 'ENTRY',
-                        }
-                      : m.order == SquadOrder.hold
-                          ? 'HOLD'
-                          : 'FOLLOW';
+          ? 'DOWN ${m.bleed.ceil()}s'
+          : m.floor != s.cur
+          ? '${m.floor + 1}F'
+          : t != null
+          ? switch (t.kind) {
+              TaskKind.cuff => 'CUFFING',
+              TaskKind.stack => 'STACKED',
+              TaskKind.entry => 'ENTRY',
+            }
+          : m.order == SquadOrder.hold
+          ? 'HOLD'
+          : 'FOLLOW';
       final tp = _t('${m.short}: $st', GhColors.paper, 12, FontWeight.w700), w = tp.width + 26;
       _box(canvas, sx, hy + 40, w, 24);
       _p.color = m.downed ? GhColors.red : GhColors.blue;
@@ -461,7 +584,9 @@ class HudPainter extends CustomPainter {
     if (s.docks) {
       _p.color = const Color(0xFFF0C060);
       canvas.drawRect(Rect.fromLTWH(mx0 + s.boat!.x * k - 4, my0 + 1, 8, 5), _p);
-      if (dutch != null && dutch.live && !dutch.gone) canvas.drawCircle(Offset(mx0 + dutch.x * k, my0 + dutch.y * k), 3.5, _p);
+      if (dutch != null && dutch.live && !dutch.gone) {
+        canvas.drawCircle(Offset(mx0 + dutch.x * k, my0 + dutch.y * k), 3.5, _p);
+      }
     } else {
       final st = s.stair!;
       _p.color = const Color(0xFFC9A227);
@@ -472,10 +597,10 @@ class HudPainter extends CustomPainter {
       _p.color = e.dead
           ? const Color(0xFF77736A)
           : e.cuffed
-              ? GhColors.green
-              : e.surrendered
-                  ? GhColors.amber
-                  : GhColors.red;
+          ? GhColors.green
+          : e.surrendered
+          ? GhColors.amber
+          : GhColors.red;
       canvas.drawCircle(Offset(mx0 + e.x * k, my0 + e.y * k), 2.5, _p);
     }
     for (final m in s.squad) {
@@ -491,17 +616,22 @@ class HudPainter extends CustomPainter {
       final st = d == null
           ? ''
           : d.gone
-              ? 'GONE'
-              : d.dead
-                  ? 'DEAD'
-                  : d.cuffed
-                      ? 'IN CUFFS'
-                      : d.surrendered
-                          ? 'GAVE UP'
-                          : d.fleeing
-                              ? 'RUNNING FOR THE LAUNCH!'
-                              : 'AT THE TRUCKS';
-      final tp = _t('KOVAČ: $st', d != null && d.fleeing && d.live ? GhColors.red : const Color(0xFFF0C060), 12, FontWeight.w700);
+          ? 'GONE'
+          : d.dead
+          ? 'DEAD'
+          : d.cuffed
+          ? 'IN CUFFS'
+          : d.surrendered
+          ? 'GAVE UP'
+          : d.fleeing
+          ? 'RUNNING FOR THE LAUNCH!'
+          : 'AT THE TRUCKS';
+      final tp = _t(
+        'KOVAČ: $st',
+        d != null && d.fleeing && d.live ? GhColors.red : const Color(0xFFF0C060),
+        12,
+        FontWeight.w700,
+      );
       final tw = tp.width + 20;
       _box(canvas, mx0 + ms - tw + 4, my0 + mh + 8, tw, 22);
       _left(canvas, tp, mx0 + ms - tw + 14, my0 + mh + 19.5);
@@ -510,7 +640,16 @@ class HudPainter extends CustomPainter {
       for (var i = 0; i < s.floors.length; i++) {
         final fx = mx0 + i * tabW, clear = s.floors[i].people.every((e) => e.cuffed || e.dead);
         _box(canvas, fx, my0 + mh + 8, tabW - 4, 20);
-        final tp = _t('${i + 1}F${clear ? ' ✓' : ''}', i == s.cur ? GhColors.paper : clear ? GhColors.green : GhColors.muted, 12, FontWeight.w700);
+        final tp = _t(
+          '${i + 1}F${clear ? ' ✓' : ''}',
+          i == s.cur
+              ? GhColors.paper
+              : clear
+              ? GhColors.green
+              : GhColors.muted,
+          12,
+          FontWeight.w700,
+        );
         _left(canvas, tp, fx + (tabW - 4 - tp.width) / 2, my0 + mh + 18.5);
       }
     }
@@ -532,7 +671,12 @@ class HudPainter extends CustomPainter {
     final t2 = _t(status, tr.doors ? GhColors.amber : soft, 13, FontWeight.w700);
     _box(canvas, hx + w1 + 8, hy, t2.width + 24, 32);
     _left(canvas, t2, hx + w1 + 20, hy + 16.5);
-    final t3 = _t('IDs CHECKED ${s.idsChecked}${s.wrong > 0 ? ' · WRONG ARRESTS ${s.wrong}' : ''}', soft, 13, FontWeight.w700);
+    final t3 = _t(
+      'IDs CHECKED ${s.idsChecked}${s.wrong > 0 ? ' · WRONG ARRESTS ${s.wrong}' : ''}',
+      soft,
+      13,
+      FontWeight.w700,
+    );
     _box(canvas, hx, hy + 40, t3.width + 24, 28);
     _left(canvas, t3, hx + 12, hy + 54.5);
   }
@@ -541,11 +685,15 @@ class HudPainter extends CustomPainter {
   void _bank(Canvas canvas, BankSim s, ViewRect view, double hx, double hy, double hpw) {
     final vw = view.rect.width, vh = view.rect.height;
     // objectives
-    final ox = hx + hpw + 82;
+    final ox = hx + _healthW + 8;
     final freed = s.hostages.where((h) => h.state != HostageState.kneel).length;
     final caught = s.robbers.where((r) => r.out).length;
-    final goals = _t('HOSTAGES $freed/${s.hostages.length}  ·  ROBBERS $caught/${s.robbers.length}', GhColors.paper, 15,
-        FontWeight.w800);
+    final goals = _t(
+      'HOSTAGES $freed/${s.hostages.length}  ·  ROBBERS $caught/${s.robbers.length}',
+      GhColors.paper,
+      15,
+      FontWeight.w800,
+    );
     _box(canvas, ox, hy, goals.width + 24, 32);
     _left(canvas, goals, ox + 12, hy + 16.5);
 
@@ -561,8 +709,8 @@ class HudPainter extends CustomPainter {
         secured
             ? GhColors.green
             : s.vaultT < 30
-                ? GhColors.red
-                : GhColors.paper,
+            ? GhColors.red
+            : GhColors.paper,
         15,
         FontWeight.w800,
       ),
@@ -570,9 +718,7 @@ class HudPainter extends CustomPainter {
       hy + 56.5,
     );
     _box(canvas, ox, hy + 40, 112, 32);
-    _p.color = s.alarm
-        ? ((s.time * 3).floor() % 2 == 1 ? GhColors.red : const Color(0xFFC0392B))
-        : GhColors.green;
+    _p.color = s.alarm ? ((s.time * 3).floor() % 2 == 1 ? GhColors.red : const Color(0xFFC0392B)) : GhColors.green;
     canvas.drawCircle(Offset(ox + 16, hy + 56), 5, _p);
     _left(canvas, _t(s.alarm ? 'ALARM' : 'UNSEEN', GhColors.paper, 13, FontWeight.w700), ox + 28, hy + 56.5);
 
@@ -617,7 +763,10 @@ class HudPainter extends CustomPainter {
       final tp = _t(label, const Color(0xB3F1EFE6), 11, FontWeight.w700);
       // under the stick, or above it when it was moved to the bottom edge
       final below = oy + r + 10;
-      tp.paint(canvas, Offset(ox - tp.width / 2, below + tp.height <= c.screen.height ? below : oy - r - 10 - tp.height));
+      tp.paint(
+        canvas,
+        Offset(ox - tp.width / 2, below + tp.height <= c.screen.height ? below : oy - r - 10 - tp.height),
+      );
     }
   }
 

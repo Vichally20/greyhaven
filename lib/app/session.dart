@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../game/input/control_layout.dart';
 import '../services/save_service.dart';
 import '../sim/combat/weapons.dart';
+import '../sim/combat/wounds.dart';
 import '../sim/config/difficulty.dart';
 import '../sim/missions/crew_sim.dart';
 
@@ -12,7 +13,7 @@ import '../sim/missions/crew_sim.dart';
 enum Screen { menu, playing, paused, ended, controls }
 
 /// The main menu's right-hand panels. Story mode is not in version 1.
-enum MenuPanel { scenes, loadout, howto }
+enum MenuPanel { scenes, loadout, howto, settings }
 
 /// A mission's saved result: cleared, best time in seconds, hardest difficulty cleared.
 typedef Clear = ({double best, Difficulty? diff});
@@ -26,8 +27,10 @@ class Session {
   Session(this.saves)
       : difficulty = ValueNotifier(Difficulty.fromSave(saves.readString(SaveService.difficultyKey))),
         firearm = ValueNotifier(Firearm.fromSave(saves.readString(SaveService.gunKey))),
+        armour = ValueNotifier(Armour.fromSave(saves.readString(SaveService.armourKey))),
         muted = ValueNotifier(saves.readJson(SaveService.settingsKey)['muted'] == true),
         vibrate = ValueNotifier(saves.readJson(SaveService.settingsKey)['vibrate'] != false),
+        shake = ValueNotifier(saves.readJson(SaveService.settingsKey)['shake'] != false),
         controls = ValueNotifier(ControlLayout.fromJson(saves.readJson(SaveService.controlsKey)));
 
   final SaveService saves;
@@ -36,10 +39,16 @@ class Session {
   final ValueNotifier<MenuPanel> menuPanel = ValueNotifier(MenuPanel.scenes);
   final ValueNotifier<Difficulty> difficulty;
   final ValueNotifier<Firearm> firearm;
+
+  /// Armour worn into every scene (phase 2 "Wounds and armour").
+  final ValueNotifier<Armour> armour;
   final ValueNotifier<bool> muted;
 
   /// Buzz the phone when the player is hit or goes down. On unless turned off.
   final ValueNotifier<bool> vibrate;
+
+  /// Shake the view on crashes and when rounds crack past. On unless turned off.
+  final ValueNotifier<bool> shake;
 
   /// Where the player has moved and sized the on-screen controls.
   final ValueNotifier<ControlLayout> controls;
@@ -131,6 +140,11 @@ class Session {
     saves.writeString(SaveService.gunKey, f.name);
   }
 
+  void setArmour(Armour a) {
+    armour.value = a;
+    saves.writeString(SaveService.armourKey, a.name);
+  }
+
   void toggleMute() {
     muted.value = !muted.value;
     final s = saves.readJson(SaveService.settingsKey)..['muted'] = muted.value;
@@ -140,6 +154,12 @@ class Session {
   void toggleVibrate() {
     vibrate.value = !vibrate.value;
     final s = saves.readJson(SaveService.settingsKey)..['vibrate'] = vibrate.value;
+    saves.writeJson(SaveService.settingsKey, s);
+  }
+
+  void toggleShake() {
+    shake.value = !shake.value;
+    final s = saves.readJson(SaveService.settingsKey)..['shake'] = shake.value;
     saves.writeJson(SaveService.settingsKey, s);
   }
 

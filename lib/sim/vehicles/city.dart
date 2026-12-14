@@ -30,9 +30,12 @@ typedef CarSizes = Map<String, ({double w, double h})>;
 
 /// Something solid in a block: a building, a tree trunk, a parked car or a lamp post.
 class Solid extends Box {
-  const Solid(super.x, super.y, super.w, super.h, {this.lamp = false});
+  const Solid(super.x, super.y, super.w, super.h, {this.lamp = false, this.car = false});
 
   final bool lamp;
+
+  /// A parked car: cover for someone on foot.
+  final bool car;
 }
 
 enum BlockKind { bld, park, lot }
@@ -120,7 +123,7 @@ class CityGrid {
           final cx = x0 + 40 + k * 52, cy = y0 + (row == 1 ? s - 70 : 70);
           b.parked.add((key: key, x: cx, y: cy, ang: row == 1 ? math.pi : 0.0));
           final w = a.w * carScale - 6, h = a.h * carScale - 6;
-          b.solids.add(Solid(cx - w / 2, cy - h / 2, w, h));
+          b.solids.add(Solid(cx - w / 2, cy - h / 2, w, h, car: true));
         }
       }
     } else {

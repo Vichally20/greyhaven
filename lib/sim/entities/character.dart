@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../combat/weapons.dart';
+import '../combat/wounds.dart';
 import '../core/v2.dart';
 
 /// Which side someone is on. Bullets never hit their own team.
@@ -75,6 +76,24 @@ class Character extends V2 {
 
   /// Has spotted the player (shows the red bar on fighters).
   bool alert = false;
+
+  /// Suppression from near misses, 0..1, and the game time of the last near miss.
+  double suppression = 0;
+  double whizzT = -9;
+
+  /// Wounds: a leg hit slows them, an arm hit spoils their aim. They last until bandaged
+  /// (the player) or the end of the scene.
+  bool legHit = false, armHit = false;
+
+  /// Armour plates still whole, and the damage the outer one has soaked so far.
+  int plates = 0;
+  double plateWear = 0;
+
+  /// Speed share from the armour worn (heavy armour slows you).
+  double armourPace = 1;
+
+  /// Their walking speed as a share of full: wounds and armour.
+  double get pace => (legHit ? (isPlayer ? Wounds.playerLegPace : Wounds.legPace) : 1) * armourPace;
 
   // ---- the player
   Weapon weapon = Weapon.gun;

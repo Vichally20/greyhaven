@@ -197,6 +197,7 @@ void main() {
       ('Killed', '0'),
       ('Accuracy', '0%'),
       ('Shots blocked by cars', '0'),
+      ('Bystander cars hit', '0'),
     ]);
   });
 }

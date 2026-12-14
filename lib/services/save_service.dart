@@ -16,6 +16,9 @@ class SaveService {
   /// Where the player moved the on-screen controls (not in the web game).
   static const controlsKey = 'grayhaven-controls';
 
+  /// The armour picked in the loadout (not in the web game).
+  static const armourKey = 'grayhaven-armour';
+
   static Future<SaveService> open() async => SaveService(await SharedPreferences.getInstance());
 
   String? readString(String key) => _prefs.getString(key);

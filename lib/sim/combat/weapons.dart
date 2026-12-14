@@ -120,7 +120,8 @@ enum Firearm {
     speed: 1250,
     range: 1750,
     aim: 340,
-    blurb: 'Heavy rounds in a wooden stock. Two hits drop most targets.',
+    blurb: 'Heavy rounds in a wooden stock. Two hits drop most targets. Goes through wood.',
+    pierce: true,
     recoil: [0.030, -0.040, 0.035, -0.030],
     mag: 20,
     tacReload: 2.4,
@@ -138,7 +139,8 @@ enum Firearm {
     range: 2600,
     aim: 900,
     scope: true,
-    blurb: 'One shot, one stop. Slow to work the bolt. Aiming pulls your view out; hold breath to steady it.',
+    blurb: 'One shot, one stop. Slow to work the bolt. Goes through wood. Aiming pulls your view out; hold breath to steady it.',
+    pierce: true,
     recoil: [0.050],
     mag: 5,
     tacReload: 2.8,
@@ -157,6 +159,7 @@ enum Firearm {
     required this.range,
     required this.aim,
     this.scope = false,
+    this.pierce = false,
     required this.recoil,
     required this.mag,
     required this.tacReload,
@@ -193,6 +196,9 @@ enum Firearm {
   /// Scoped: while aiming the camera leads 330 px and pulls out, and the sight sways
   /// (see [Scope]).
   final bool scope;
+
+  /// Rounds go through wooden furniture (losing some damage) instead of stopping.
+  final bool pierce;
 
   /// Recoil pattern: radians the aim is pushed after each shot of a burst (positive =
   /// clockwise, to the right when facing up), repeating. It settles once the burst ends.

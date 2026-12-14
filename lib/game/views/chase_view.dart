@@ -10,6 +10,7 @@ import '../../sim/vehicles/car.dart';
 import '../../sim/vehicles/city.dart';
 import '../grayhaven_game.dart' hide carScale;
 import 'actors.dart';
+import 'car_damage_art.dart';
 import 'chase_art.dart';
 import 'scenery.dart';
 
@@ -42,7 +43,6 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
     ..strokeCap = StrokeCap.round
     ..style = PaintingStyle.stroke;
   final Paint _stroke = Paint()..style = PaintingStyle.stroke;
-  final Paint _fill = Paint();
 
   /// The police car's light bar, red then blue, each off and on, centred on the origin.
   static final List<List<Paint>> _sirens = [
@@ -51,11 +51,10 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
         for (final on in const [false, true])
           Paint()
             ..blendMode = BlendMode.plus
-            ..shader = ui.Gradient.radial(
-              Offset.zero,
-              on ? 44 : 16,
-              [col.withValues(alpha: on ? 0.7 : 0.3), col.withValues(alpha: 0)],
-            ),
+            ..shader = ui.Gradient.radial(Offset.zero, on ? 44 : 16, [
+              col.withValues(alpha: on ? 0.7 : 0.3),
+              col.withValues(alpha: 0),
+            ]),
       ],
   ];
 
@@ -73,9 +72,22 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
     super.onRemove();
   }
 
+  final CarDamageArt _damage = CarDamageArt();
+
   void _car(Canvas canvas, Car c, double k) {
-    drawShadowedSprite(canvas, game.vehicles, c.key, c.x, c.y, c.ang, carSizeW(c.key) * carScale,
-        dx: 3 * k, dy: 4 * k, blur: 2.5);
+    drawShadowedSprite(
+      canvas,
+      game.vehicles,
+      c.key,
+      c.x,
+      c.y,
+      c.ang,
+      carSizeW(c.key) * carScale,
+      dx: 3 * k,
+      dy: 4 * k,
+      blur: 2.5,
+    );
+    _damage.draw(canvas, c.hull, c.x, c.y, c.ang, c.len + 4, c.wid + 4, sim.time);
   }
 
   double carSizeW(String key) => sim.carSizes[key]!.w;
@@ -101,8 +113,18 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
     for (var i = bi0; i <= bi1; i++) {
       for (var j = bj0; j <= bj1; j++) {
         for (final pk in sim.city.block(i, j).parked) {
-          drawShadowedSprite(canvas, game.vehicles, pk.key, pk.x, pk.y, pk.ang, carSizeW(pk.key) * carScale,
-              dx: 3.6, dy: 4.8, blur: 2.5);
+          drawShadowedSprite(
+            canvas,
+            game.vehicles,
+            pk.key,
+            pk.x,
+            pk.y,
+            pk.ang,
+            carSizeW(pk.key) * carScale,
+            dx: 3.6,
+            dy: 4.8,
+            blur: 2.5,
+          );
         }
       }
     }
@@ -126,9 +148,9 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
       final opacity = c.isPlayer
           ? (c.out ? 0.45 : 1.0)
           : c.stun > 0
-              ? 0.8
-              : 1.0;
-      game.characters.draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: opacity);
+          ? 0.8
+          : 1.0;
+      game.atlasFor(c, sim.faction).draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: opacity);
     }
     for (final r in sim.runners) {
       if (r.out && sim.inView(r.x, r.y)) {
@@ -160,7 +182,13 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
         ..strokeWidth = 2.5;
       final rad = g.len * 0.7, circ = 2 * math.pi * rad;
       for (var s = 0.0; s < circ; s += 14) {
-        canvas.drawArc(Rect.fromCircle(center: Offset(g.x, g.y), radius: rad), s / rad, math.min(8, circ - s) / rad, false, _stroke);
+        canvas.drawArc(
+          Rect.fromCircle(center: Offset(g.x, g.y), radius: rad),
+          s / rad,
+          math.min(8, circ - s) / rad,
+          false,
+          _stroke,
+        );
       }
     }
 
@@ -174,10 +202,7 @@ class ChaseView extends Component with HasGameReference<GrayhavenGame> {
       canvas.restore();
     }
 
-    for (final s in sim.smoke) {
-      _fill.color = Color.fromRGBO(190, 188, 180, 0.35 * s.t.clamp(0, 1));
-      canvas.drawCircle(Offset(s.x, s.y), s.r, _fill);
-    }
+    _damage.smoke(canvas, sim.smoke);
     _a.sparks(canvas, sim.fx);
 
     // vignette over the view

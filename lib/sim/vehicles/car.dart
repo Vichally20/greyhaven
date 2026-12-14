@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import '../core/angles.dart';
+import '../core/geometry.dart';
 import 'city.dart';
+import 'damage.dart';
 
 /// A grid direction: one of (1, 0), (-1, 0), (0, 1), (0, -1).
 class Heading {
@@ -72,15 +74,15 @@ enum CarRole { player, getaway, traffic }
 /// plus the AI fields the web game adds later.
 class Car {
   Car(this.key, this.x, this.y, this.ang, this.role, CarSizes sizes, [double speed = 0])
-      : vx = math.sin(ang) * speed,
-        vy = -math.cos(ang) * speed,
-        len = sizes[key]!.h * carScale - 4,
-        wid = sizes[key]!.w * carScale - 6,
-        mass = role == CarRole.getaway
-            ? 1.5
-            : role == CarRole.player
-                ? 1.2
-                : 1;
+    : vx = math.sin(ang) * speed,
+      vy = -math.cos(ang) * speed,
+      len = sizes[key]!.h * carScale - 4,
+      wid = sizes[key]!.w * carScale - 6,
+      mass = role == CarRole.getaway
+          ? 1.5
+          : role == CarRole.player
+          ? 1.2
+          : 1;
 
   final String key;
   final CarRole role;
@@ -96,6 +98,20 @@ class Car {
   /// Driver input: throttle -1..1, steer -1..1, brake 0..1, handbrake.
   double throttle = 0, steer = 0, brake = 0;
   bool hand = false;
+
+  /// Its body: health by weight, flat tyres (phase 2 "Destructible cars").
+  late final Hull hull = Hull(mass);
+
+  /// Once wrecked, the box it fills: it stays where it is, as cover.
+  Box? coverBox;
+
+  /// The box around its two body circles.
+  Box get bounds {
+    final cs = circles(), r = wid / 2;
+    final x0 = math.min(cs[0][0], cs[1][0]) - r, y0 = math.min(cs[0][1], cs[1][1]) - r;
+    final x1 = math.max(cs[0][0], cs[1][0]) + r, y1 = math.max(cs[0][1], cs[1][1]) + r;
+    return Box(x0, y0, x1 - x0, y1 - y0);
+  }
 
   // ---- the getaway car
   double control = 100;
@@ -165,13 +181,14 @@ void stepCar(Car c, double dt, double maxSpeed, double accel, List<Skid> skids) 
   final grip = c.gripT > 0
       ? 1.1
       : c.hand
-          ? 2.2
-          : 9.0;
+      ? 2.2
+      : 9.0;
   sl *= math.max(0, 1 - grip * dt);
   c.vx = fx * sf + rx * sl;
   c.vy = fy * sf + ry * sl;
   final sp = sf.abs();
-  final turn = c.steer *
+  final turn =
+      c.steer *
       2.8 *
       clampTo(sp / (4 * pxm), 0, 1) *
       (sf == 0 ? 1 : sf.sign) *

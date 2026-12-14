@@ -82,21 +82,20 @@ class CrewRobber extends Character {
     final off = wrapAng(angTo(x, y, p.x, p.y) - look).abs();
     // they see you in a 120 degree cone, sense you up close at their sides, and never behind
     final see = !p.out && d < 520 && (alert || off < 1.05 || (d < 90 && off < 1.9)) && w.sees(this, p);
-    final diff = w.difficulty;
     if (see) {
       seeT += dt;
       if (!alert && seeT > (d < 200 ? 0.15 : 0.45)) {
         alert = true;
         mode = RobberMode.combat;
-        shots = gun!.burst;
-        aimT = 0.55 * diff.react;
+        shots = w.crimBurst(this);
+        aimT = 0.55 * w.crimReact;
         w.sfx(Sfx.ping);
         w.onSpotted(this);
       }
       if (alert) {
         lastKnown = V2(p.x, p.y);
         // on Hard they call it out: every alerted robber learns where you are
-        if (diff.coord) {
+        if (w.coord) {
           for (final o in w.robbers) {
             if (o != this && o.alert && !o.out && !o.surrendered) o.lastKnown = V2(p.x, p.y);
           }
@@ -115,9 +114,16 @@ class CrewRobber extends Character {
       seeT = math.max(0, seeT - dt);
     }
 
+    if (w.pinned(this)) {
+      // rounds cracking past: head down, hold still, hold fire
+      moving = false;
+      aiming = false;
+      return;
+    }
+
     // Hard: wounded robbers fall back while a friend covers; others work around your side
     final t = tactic;
-    if (diff.coord && mode == RobberMode.combat && t != null) {
+    if (w.coord && mode == RobberMode.combat && t != null) {
       t.t -= dt;
       if (see && w.shotClear(this, p)) {
         aiming = true;
@@ -129,7 +135,7 @@ class CrewRobber extends Character {
           shotT = gun!.cycle * 1.4;
         }
         if (shots <= 0) {
-          shots = gun!.burst;
+          shots = w.crimBurst(this);
           shotT = 0.6;
         }
       } else {
@@ -179,7 +185,7 @@ class CrewRobber extends Character {
   }
 
   void _combat(CrewSim w, double dt, bool see) {
-    final p = w.player, diff = w.difficulty;
+    final p = w.player;
     if (see && !w.shotClear(this, p) && strafeT <= 0) {
       // something low is in the way: keep eyes on you and move for a clear shot
       aiming = true;
@@ -195,6 +201,19 @@ class CrewRobber extends Character {
       searchT = 0;
       aiming = true;
       ang = look = angTo(x, y, p.x, p.y);
+      if (w.charging(this) && distTo(p) > 70) {
+        // wounded and fanatical: straight at you, firing as they come
+        moving = true;
+        x += dirX(ang) * 115 * dt;
+        y += dirY(ang) * 115 * dt;
+        w.collide(this);
+        shotT -= dt;
+        if (shotT <= 0) {
+          w.crimFire(this, ang, 0.04);
+          shotT = gun!.cycle * 1.5;
+        }
+        return;
+      }
       if (strafeT > 0) {
         strafeT -= dt;
         moving = true;
@@ -211,17 +230,17 @@ class CrewRobber extends Character {
           shotT = gun!.cycle;
         }
         if (shots <= 0 && shotT <= 0) {
-          shots = gun!.burst;
-          aimT = w.crimAim(this, 1.6);
+          shots = w.crimBurst(this);
+          aimT = w.crimPause(this);
           strafeT = 0.45;
           strafeA = ang + (w.rng.next() < 0.5 ? 1.57 : -1.57);
-          if (diff.coord) _planTactic(w);
+          if (w.coord) _planTactic(w);
         }
       }
     } else {
       aiming = false;
       final lk = lastKnown ?? V2(p.x, p.y);
-      if (diff.coord && idx % 2 == 0 && w.sees(this, lk)) {
+      if (w.coord && idx % 2 == 0 && w.sees(this, lk)) {
         // hold the angle where you were last seen
         moving = false;
         look = ang = angTo(x, y, lk.x, lk.y);

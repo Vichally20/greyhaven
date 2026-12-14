@@ -52,7 +52,7 @@ class ViewRect {
 /// Turns touches, the keyboard and the mouse into [PlayerInput] for the sim.
 ///
 /// Left half of the screen: move stick. Right half: aim stick; past halfway it fires.
-/// WASD / arrows move (Shift sprints, or holds breath with a scope up), the mouse aims and fires, Q or 1 to 3 pick weapons, R reloads,
+/// WASD / arrows move (Shift sprints, or holds breath with a scope up; walk into furniture to take cover, hold F to fire blind from it), the mouse aims and fires, Q or 1 to 3 pick weapons, R reloads,
 /// P or Escape pause. Port of the web game's pointer and key handlers and `stickVec`.
 class Controls extends ChangeNotifier {
   /// Stick radius in logical px at 100% size, same as the web game's `STICK_R`.
@@ -274,6 +274,10 @@ class Controls extends ChangeNotifier {
       ..brake = pressed.containsKey('brake')
       // hold breath: the on-screen button or Shift (a steady aim cannot sprint anyway)
       ..holdBreath = pressed.containsKey('breath') || _held(keys, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight)
+      // fire blind over cover: the on-screen button or F
+      ..blind = pressed.containsKey('blind') || _held(keys, LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyF)
+      // put on a bandage: the on-screen button or V, held
+      ..bandage = pressed.containsKey('bandage') || _held(keys, LogicalKeyboardKey.keyV, LogicalKeyboardKey.keyV)
       // sprint: the move stick pushed all the way, or Shift with the keys
       ..sprint = sm >= Handling.sprintPush || _held(keys, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight);
     if (_select != null) input.selectWeapon = _select;

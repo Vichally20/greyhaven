@@ -15,7 +15,8 @@ bool clearLine(double x1, double y1, double x2, double y2, List<Box> boxes) {
 }
 
 /// Walks [ch] straight toward (tx, ty) at [speed] px/s, facing the way it walks unless it
-/// is aiming, then lets [collide] push it out of walls. Returns true once within 3 px
+/// is aiming, then lets [collide] push it out of walls. Wounds and armour slow it
+/// ([Character.pace]). Returns true once within 3 px
 /// (and stops moving). Port of the standoff's `moveToward`.
 bool moveToward(Character ch, double tx, double ty, double speed, double dt, void Function(Character) collide) {
   final dx = tx - ch.x, dy = ty - ch.y, d = math.sqrt(dx * dx + dy * dy);
@@ -23,7 +24,7 @@ bool moveToward(Character ch, double tx, double ty, double speed, double dt, voi
     ch.moving = false;
     return true;
   }
-  final s = math.min(d, speed * dt);
+  final s = math.min(d, speed * ch.pace * dt);
   ch.x += dx / d * s;
   ch.y += dy / d * s;
   ch.moving = true;
@@ -45,7 +46,7 @@ bool followPath(Character ch, double speed, double dt, void Function(Character) 
     path.removeAt(0);
     return path.isEmpty;
   }
-  final s = math.min(d, speed * dt);
+  final s = math.min(d, speed * ch.pace * dt);
   ch.x += dx / d * s;
   ch.y += dy / d * s;
   ch.moving = true;

@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../combat/faction.dart';
+import '../combat/radio.dart';
 import '../combat/shout.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
@@ -9,7 +11,7 @@ import '../core/v2.dart';
 import '../entities/character.dart';
 import '../entities/shots.dart';
 import '../events.dart';
-import '../input.dart';
+import '../vehicles/damage.dart';
 import '../world/map_data.dart';
 import '../world/movement.dart';
 import 'mission_stats.dart';
@@ -28,8 +30,7 @@ enum CoverState { hide, peek, aim, shoot }
 /// peek spot, aims, fires a burst and ducks back. Fields of the web game's `makeChar`
 /// that `updateRobber` and `updateCop` use.
 class CoverFighter extends Character {
-  CoverFighter(super.type, super.team, super.x, super.y, super.hp,
-      {required this.spot, required this.t, super.anim});
+  CoverFighter(super.type, super.team, super.x, super.y, super.hp, {required this.spot, required this.t, super.anim});
 
   CoverSpot spot;
   CoverState state = CoverState.hide;
@@ -59,27 +60,31 @@ class TrafficCar {
   /// Length and width in px.
   final double len, wid;
 
-  /// Its body this step; blocks people and bullets.
+  /// Its body this step; blocks people and bullets. A wreck keeps the same box, as cover.
   Box rect = const Box(0, 0, 0, 0);
+
+  /// Health and tyres (phase 2 "Destructible cars"): traffic weighs 1.
+  final Hull hull = Hull(1);
 }
 
 /// The standoff street from assets/maps/standoff.json: the static obstacles plus the
 /// road, lanes, parked cars, cover spots and the traffic list.
 class StandoffLayout {
   StandoffLayout.fromJson(Map<String, dynamic> j)
-      : map = MapData.fromJson(j),
-        roadTop = _n((j['road'] as List)[0]),
-        roadBottom = _n((j['road'] as List)[1]),
-        lanes = [for (final l in j['lanes'] as List) (y: _n(l[0]), dir: (l[1] as num).toInt())],
-        parked = [for (final p in j['parked'] as List) (key: p[0] as String, x: _n(p[1]), y: _n(p[2]), ang: _n(p[3]))],
-        robberSpots = [for (final s in j['robberSpots'] as List) _spot(s as List)],
-        copSpots = [for (final s in j['copSpots'] as List) _spot(s as List)],
-        traffic = [
-          for (final t in j['traffic'] as List) (key: t[0] as String, lane: (t[1] as num).toInt(), x: _n(t[2]), speed: _n(t[3])),
-        ],
-        carSizes = {
-          for (final e in (j['carSizes'] as Map<String, dynamic>).entries) e.key: (w: _n(e.value[0]), h: _n(e.value[1])),
-        };
+    : map = MapData.fromJson(j),
+      roadTop = _n((j['road'] as List)[0]),
+      roadBottom = _n((j['road'] as List)[1]),
+      lanes = [for (final l in j['lanes'] as List) (y: _n(l[0]), dir: (l[1] as num).toInt())],
+      parked = [for (final p in j['parked'] as List) (key: p[0] as String, x: _n(p[1]), y: _n(p[2]), ang: _n(p[3]))],
+      robberSpots = [for (final s in j['robberSpots'] as List) _spot(s as List)],
+      copSpots = [for (final s in j['copSpots'] as List) _spot(s as List)],
+      traffic = [
+        for (final t in j['traffic'] as List)
+          (key: t[0] as String, lane: (t[1] as num).toInt(), x: _n(t[2]), speed: _n(t[3])),
+      ],
+      carSizes = {
+        for (final e in (j['carSizes'] as Map<String, dynamic>).entries) e.key: (w: _n(e.value[0]), h: _n(e.value[1])),
+      };
 
   final MapData map;
   final double roadTop, roadBottom;
@@ -104,13 +109,23 @@ class StandoffSim extends PlayerSim {
     player = Character('police', Team.cop, 640, 664, 100, anim: rng.next() * 3)..isPlayer = true;
     final rs = layout.robberSpots;
     for (var i = 0; i < rs.length; i++) {
-      final r = CoverFighter('robber', Team.robber, rs[i].cover.x, rs[i].cover.y, 3,
-          spot: rs[i], t: rand(1, 2.5) + i * 0.6, anim: rng.next() * 3);
+      final r = CoverFighter(
+        'robber',
+        Team.robber,
+        rs[i].cover.x,
+        rs[i].cover.y,
+        3,
+        spot: rs[i],
+        t: rand(1, 2.5) + i * 0.6,
+        anim: rng.next() * 3,
+      );
       armCriminal(r);
       robbers.add(r);
     }
     for (final s in layout.copSpots) {
-      cops.add(CoverFighter('police', Team.cop, s.cover.x, s.cover.y, 10, spot: s, t: rand(2, 4), anim: rng.next() * 3));
+      cops.add(
+        CoverFighter('police', Team.cop, s.cover.x, s.cover.y, 10, spot: s, t: rand(2, 4), anim: rng.next() * 3),
+      );
     }
     for (final d in layout.traffic) {
       final lane = layout.lanes[d.lane], size = layout.carSizes[d.key]!;
@@ -124,8 +139,7 @@ class StandoffSim extends PlayerSim {
     Difficulty difficulty = Difficulty.mid,
     Firearm firearm = Firearm.pistol,
     int? seed,
-  }) =>
-      StandoffSim(StandoffLayout.fromJson(json), difficulty: difficulty, firearm: firearm, seed: seed);
+  }) => StandoffSim(StandoffLayout.fromJson(json), difficulty: difficulty, firearm: firearm, seed: seed);
 
   /// Scale of car sprites, which sets their size on the road.
   static const double carScale = 0.9;
@@ -140,12 +154,47 @@ class StandoffSim extends PlayerSim {
   /// Your bullets stopped by a passing car.
   int carBlocks = 0;
 
+  /// The parked cars' bodies (the truck and the two police cars), by the box each fills.
+  late final Map<Box, Hull> parkedHulls = {
+    for (final c in layout.parked)
+      for (final b in map.solids)
+        if (c.x > b.x && c.x < b.x + b.w && c.y > b.y && c.y < b.y + b.h)
+          b: Hull(
+            c.key == 'car_armored'
+                ? 1.5
+                : c.key == 'car_police'
+                ? 1.2
+                : 1,
+          ),
+  };
+
+  /// Traffic you have shot (bystander damage counts against you).
+  final Set<TrafficCar> bystanders = {};
+
+  /// Smoke and flame off damaged cars.
+  final List<Smoke> smoke = [];
+
+  /// Wrecked traffic, stopped in the road: cover and a wall for bullets and sight.
+  Iterable<Box> get wrecks => [
+    for (final c in cars)
+      if (c.hull.wrecked) c.rect,
+  ];
+
   MapData get map => layout.map;
   int get takenAlive => robbers.where((r) => r.out && !r.dead).length;
   int get killed => robbers.where((r) => r.dead).length;
 
   @override
   double get endDelay => 0.9;
+
+  @override
+  Iterable<Character> get suppressible => people;
+
+  @override
+  Iterable<Character> get criminals => robbers;
+
+  @override
+  String crewLine(Faction f) => f.are('dug in behind their truck');
 
   /// Everyone on foot, for traffic and bullets.
   Iterable<Character> get people sync* {
@@ -158,13 +207,21 @@ class StandoffSim extends PlayerSim {
   void collide(Character ch) => collideBoxes(ch, map.solids, 14, 130, map.width - 14, map.height - 12);
 
   /// Nothing static in the way. Port of `clearShot`.
-  bool clearShot(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, map.solids);
+  bool clearShot(V2 a, V2 b) => coverClear(a, b, [...map.solids, ...wrecks]);
+
+  /// The barriers, planters and parked cars on the plaza.
+  @override
+  Iterable<Box> get coverBoxes => [...map.furniture.where((f) => f.cover), ...wrecks];
 
   /// Out of cover and shootable: stepped out to aim or shoot, or the player north of the cars.
   bool exposed(Character ch) {
     if (ch.out) return false;
     if (ch is CoverFighter) return ch.state == CoverState.aim || ch.state == CoverState.shoot;
-    return ch.isPlayer && ch.y < 640;
+    // the player: crouched in cover is safe, leaning out of it is not; otherwise anywhere
+    // north of the police cars
+    if (!ch.isPlayer) return false;
+    if (cover != null) return leaning;
+    return ch.y < 640;
   }
 
   /// Damage from a bullet ([from] is who fired), a car or a baton. Port of `damage`.
@@ -203,6 +260,69 @@ class StandoffSim extends PlayerSim {
       toast('Robber taken in alive', 1.6);
     } else if (!ch.isPlayer) {
       toast('Officer down: hold the line', 1.8);
+      radioIn('Officer', Phrase.officerDown, 'Hold the line.');
+      if (!_backupCalled && cops.where((c) => c.out).length >= 2) {
+        _backupCalled = true;
+        radioIn('Officer', Phrase.backup, 'Two of us are down.', true);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ radio
+
+  /// Seconds left of "Need backup" (officers fire faster), "Cover me" (they shoot your
+  /// target) and "Hold position" (they stay down).
+  double fastT = 0, focusT = 0, downT = 0;
+
+  /// The robber the officers shoot at under "Cover me".
+  CoverFighter? focus;
+
+  /// "Hold fire": officers keep watch but do not shoot.
+  bool holdFire = false;
+  bool _backupCalled = false;
+
+  @override
+  String get radioPartner => 'Officer';
+
+  @override
+  String statusReport() {
+    final firing = robbers.where((r) => !r.out).length, down = cops.where((c) => c.out).length;
+    return '$firing robbers still firing, $takenAlive in custody, $down of ${cops.length} officers down.';
+  }
+
+  @override
+  (String, String) hearRadio(Phrase p) {
+    switch (p) {
+      case Phrase.backup:
+        fastT = Radio.standoffOrder;
+        return ('Officer', 'Picking up the pace.');
+      case Phrase.cover:
+        // the robber nearest where you are aiming
+        CoverFighter? best;
+        var bd = 0.6;
+        for (final r in robbers) {
+          if (r.out) continue;
+          final d = wrapAng(angTo(player.x, player.y, r.x, r.y) - player.ang).abs();
+          if (d < bd) {
+            bd = d;
+            best = r;
+          }
+        }
+        if (best == null) return ('Officer', 'Nobody where you are aiming.');
+        focus = best;
+        focusT = Radio.standoffOrder;
+        return ('Officer', 'On your target.');
+      case Phrase.hold:
+        downT = Radio.standoffOrder;
+        return ('Officer', 'Getting down.');
+      case Phrase.holdFire:
+        holdFire = true;
+        return ('Officer', 'Holding fire. Watching them.');
+      case Phrase.weaponsFree:
+        holdFire = false;
+        return ('Officer', 'Weapons free.');
+      default:
+        return super.hearRadio(p);
     }
   }
 
@@ -217,11 +337,15 @@ class StandoffSim extends PlayerSim {
     for (final r in robbers) {
       _robber(r, dt);
     }
+    fastT = math.max(0, fastT - dt);
+    focusT = math.max(0, focusT - dt);
+    downT = math.max(0, downT - dt);
     for (final c in cops) {
       _cop(c, dt);
     }
     _traffic(dt);
     stepBullets(dt, _bullet);
+    _burn(dt);
     stepEffects(dt);
     if (!over) {
       if (robbers.every((r) => r.out)) {
@@ -236,7 +360,7 @@ class StandoffSim extends PlayerSim {
   void _stepPlayer(double dt) {
     final p = player;
     handleWeaponInput(dt);
-    if (steerPlayer(p, input, 165, dt, collide) && p.cool <= 0) useWeapon(p);
+    if (steer(165, dt, collide) && p.cool <= 0) useWeapon(p);
     // restock from a police car's boot by standing at it for a second
     final atCar = layout.parked.any((c) => c.key == 'car_police' && p.distTo(V2(c.x, c.y)) < 75);
     if (standToResupply(atCar && ammo.reserve < ammo.maxReserve, dt)) {
@@ -278,9 +402,9 @@ class StandoffSim extends PlayerSim {
   /// They are already fighting, so none is caught off guard.
   @override
   List<(Character, bool)> hearShout() => [
-        for (final r in robbers)
-          if (!r.out && r.stun <= 0 && r.distTo(player) < Shout.range) (r, true),
-      ];
+    for (final r in robbers)
+      if (!r.out && r.stun <= 0 && r.distTo(player) < Shout.range) (r, true),
+  ];
 
   @override
   void complied(Character e) => _surrender(e as CoverFighter);
@@ -310,7 +434,16 @@ class StandoffSim extends PlayerSim {
       _surrender(r);
       return;
     }
-    final maxPeek = difficulty.coord ? 3 : 2;
+    if (pinned(r)) {
+      // rounds cracking past: duck back behind the car and stay there
+      if (r.state != CoverState.hide) {
+        r
+          ..state = CoverState.hide
+          ..aiming = false;
+      }
+      r.t = math.max(r.t, 0.6);
+    }
+    final maxPeek = coord ? 3 : 2;
     switch (r.state) {
       case CoverState.hide:
         r.aiming = false;
@@ -323,7 +456,7 @@ class StandoffSim extends PlayerSim {
           } else {
             r.t = rand(0.6, 1.2);
           }
-        } else if (difficulty.coord &&
+        } else if (coord &&
             peekers > 0 &&
             r.t < 1.2 &&
             robbers.any((o) => o != r && !o.out && o.state == CoverState.peek)) {
@@ -351,7 +484,7 @@ class StandoffSim extends PlayerSim {
         if (r.t <= 0) {
           r
             ..state = CoverState.shoot
-            ..shots = r.gun!.burst
+            ..shots = crimBurst(r)
             ..t = 0;
         }
       case CoverState.shoot:
@@ -370,7 +503,7 @@ class StandoffSim extends PlayerSim {
           r
             ..state = CoverState.hide
             ..aiming = false
-            ..t = rand(1.6, 3.4) * difficulty.react;
+            ..t = rand(1.6, 3.4) * crimReact;
           if (rng.next() < 0.3) {
             // swap spot with a free one
             final free = [
@@ -391,8 +524,10 @@ class StandoffSim extends PlayerSim {
         c.aiming = false;
         moveToward(c, c.spot.cover.x, c.spot.cover.y, 110, dt, collide);
         if (!c.moving) c.ang = 0;
-        c.t -= dt;
-        if (c.t <= 0 && hasTargets) {
+        c.t -= fastT > 0 ? dt * 2 : dt;
+        if (downT > 0) {
+          c.t = math.max(c.t, 0.3); // "Hold position": stay down
+        } else if (c.t <= 0 && hasTargets) {
           c.state = CoverState.peek;
         } else if (c.t <= 0) {
           c.t = rand(0.4, 0.8);
@@ -409,8 +544,9 @@ class StandoffSim extends PlayerSim {
               ..t = rand(1, 2);
             break;
           }
+          final f = focus;
           c
-            ..target = vis[(rng.next() * vis.length).floor()]
+            ..target = focusT > 0 && f != null && !f.out && vis.contains(f) ? f : vis[(rng.next() * vis.length).floor()]
             ..state = CoverState.shoot
             ..shots = 2
             ..t = 0.4;
@@ -431,11 +567,21 @@ class StandoffSim extends PlayerSim {
         c
           ..ang = angTo(c.x, c.y, tg.x, tg.y)
           ..t -= dt;
+        if (holdFire) {
+          // keep eyes on them (it still counts toward their giving up), then duck back
+          if (c.t <= -2.5) {
+            c
+              ..state = CoverState.hide
+              ..aiming = false
+              ..t = rand(1, 2);
+          }
+          break;
+        }
         if (c.t <= 0 && c.shots > 0) {
           fire(c, c.ang, exposed(tg) ? 0.12 : 0.2, 1);
           c
             ..shots -= 1
-            ..t = 0.45;
+            ..t = fastT > 0 ? 0.22 : 0.45;
         }
         if (c.shots == 0 && c.t <= 0) {
           c
@@ -465,7 +611,15 @@ class StandoffSim extends PlayerSim {
           if (gap > -5 && gap < 26) blocked = true;
         }
       }
-      final target = blocked ? 0.0 : car.base;
+      if (car.hull.wrecked) {
+        // stopped for good, in the same box
+        car.speed = 0;
+        for (final ch in people) {
+          if (circleRectPush(ch, ch.r, car.rect)) collide(ch);
+        }
+        continue;
+      }
+      final target = blocked ? 0.0 : car.base * car.hull.pace;
       car.speed += (target - car.speed).clamp(-420 * dt, 160 * dt);
       if (blocked && car.speed < 5 && car.horn <= 0) {
         car.horn = rand(2.5, 4);
@@ -486,19 +640,79 @@ class StandoffSim extends PlayerSim {
     }
   }
 
+  /// A round hit a passing car: damage by the gun, and a tyre near either end, a third
+  /// of the time. Your rounds count against you.
+  void _shootCar(TrafficCar c, Bullet b) {
+    final dmg = CarDamage.ofRound(b);
+    if (dmg <= 0) return;
+    final mine = b.owner.isPlayer;
+    if (mine && bystanders.add(c) && bystanders.length == 1) toast('Civilian car hit: watch your fire', 1.6);
+    if (c.hull.hit(dmg, player: mine)) _wrecked(c);
+    if ((b.x - c.x).abs() > c.len / 2 * (1 - CarDamage.tyreZone) && rng.next() < CarDamage.tyreChance) {
+      c.hull.blowTyre((b.y - c.y) * c.dir);
+    }
+  }
+
+  void _wrecked(TrafficCar c) {
+    c.speed = 0;
+    spark(c.x, c.y, color: SparkColors.car, n: 12);
+    sfx(Sfx.crash);
+  }
+
+  /// Burning cars burn out; smoke and flame rise off damaged ones.
+  void _burn(double dt) {
+    for (final c in cars) {
+      if (c.hull.tick(dt)) _wrecked(c);
+      _smokeOff(c.hull, c.x + c.dir * c.len * 0.3, c.y);
+    }
+    for (final e in parkedHulls.entries) {
+      e.value.tick(dt);
+      _smokeOff(e.value, e.key.x + e.key.w / 2, e.key.y + e.key.h / 2);
+    }
+    for (final p in smoke) {
+      p
+        ..t -= dt
+        ..r += 16 * dt
+        ..y -= 6 * dt;
+    }
+    smoke.removeWhere((p) => p.t <= 0);
+  }
+
+  void _smokeOff(Hull h, double x, double y) {
+    switch (h.stage) {
+      case CarStage.smoking:
+        if (rng.next() < 0.15) smoke.add(Smoke(x + rand(-6, 6), y + rand(-6, 6), 5, 1.2));
+      case CarStage.burning:
+        if (rng.next() < 0.5) smoke.add(Smoke(x + rand(-10, 10), y + rand(-10, 10), 4, 0.45, fire: true));
+        if (rng.next() < 0.3) smoke.add(Smoke(x + rand(-8, 8), y + rand(-8, 8), 7, 1.6, dark: true));
+      case CarStage.wreck:
+        if (rng.next() < 0.12) smoke.add(Smoke(x + rand(-12, 12), y + rand(-12, 12), 6, 1.8, dark: true));
+      case CarStage.fine || CarStage.dented:
+        break;
+    }
+  }
+
   /// One bullet sub-step: off the map, into cover, into a passing car, or into someone.
   bool _bullet(Bullet b) {
     if (b.x < -20 || b.x > map.width + 20 || b.y < -20 || b.y > map.height + 20) return true;
     for (final s in map.solids) {
-      if (pointInRect(b.x, b.y, s)) {
-        spark(b.x, b.y);
+      if (pointInRect(b.x, b.y, s) && stopsBullet(b, s)) {
+        final hull = parkedHulls[s];
+        if (hull != null) {
+          spark(b.x, b.y, color: SparkColors.car);
+          hull.hit(CarDamage.ofRound(b));
+        } else {
+          spark(b.x, b.y);
+        }
         return true;
       }
     }
     for (final c in cars) {
       if (pointInRect(b.x, b.y, c.rect)) {
+        if (c.hull.wrecked && !stopsBullet(b, c.rect)) continue;
         spark(b.x, b.y, color: SparkColors.car);
         if (b.team == Team.cop && b.owner.isPlayer) carBlocks++;
+        _shootCar(c, b);
         return true;
       }
     }
@@ -516,7 +730,7 @@ class StandoffSim extends PlayerSim {
         sfx(Sfx.zap);
         toast('Tased! Run over and cuff them', 1.5);
       } else {
-        damage(ch, b.dmg, b.owner);
+        damage(ch, gunHit(ch, b.dmg), b.owner);
         spark(b.x, b.y, color: SparkColors.hit, n: 5);
       }
       return true;
@@ -538,14 +752,16 @@ class StandoffSim extends PlayerSim {
       title: !win
           ? 'You were taken out'
           : dead > 0
-              ? 'Standoff over: ${n - dead} taken alive, $dead dead. The rest of the crew is fleeing!'
-              : 'All robbers in custody. The rest of the crew is fleeing!',
+          ? 'Standoff over: ${n - dead} taken alive, $dead dead. The rest of the crew is fleeing!'
+          : 'All robbers in custody. The rest of the crew is fleeing!',
       rows: [
         ('Time', '${time.floor()}s'),
         ('Taken alive', '$takenAlive / $n'),
         ('Killed', '$dead'),
         ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),
         ('Shots blocked by cars', '$carBlocks'),
+        ('Bystander cars hit', '${bystanders.length}'),
+        if (faction != Faction.none) ('Crew', faction.label),
       ],
     );
   }

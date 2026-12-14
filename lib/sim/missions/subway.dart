@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../combat/radio.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
 import '../core/angles.dart';
@@ -247,6 +248,45 @@ class Train {
 /// [sayChoice], [closeTalk], [idDecision], [showBulletin] and [hideBulletin]. While the
 /// ID card or the bulletin is up ([modal]) the station stands still.
 class SubwaySim extends IndoorSim {
+  /// The subway's suspect is no crew.
+  @override
+  bool get hasCrew => false;
+
+  // ------------------------------------------------------------------ radio
+
+  /// Seconds the exits stay shut ("Lock it down"), and whether the next train is held.
+  double exitLockT = 0;
+  bool _holdNext = false;
+
+  bool get exitsLocked => exitLockT > 0;
+
+  @override
+  String statusReport() {
+    final next = timeToTrain;
+    final train = next < 0 ? 'a train is in' : next == 0 ? 'a train is pulling in' : 'next train in ${next.ceil()} s';
+    return '$idsChecked IDs checked, ${time.floor()} s in, $train.';
+  }
+
+  @override
+  (String, String) hearRadio(Phrase p) {
+    switch (p) {
+      case Phrase.backup:
+        if (!spend(p)) return ('Dispatch', 'The trains are already held once.');
+        if (train.state == TrainState.away) {
+          train.t += Radio.trainHold;
+        } else {
+          _holdNext = true;
+        }
+        return ('Dispatch', 'Holding the next train ${Radio.trainHold.round()} s.');
+      case Phrase.lockdown:
+        if (!spend(p)) return ('Dispatch', 'The exits were already shut once.');
+        exitLockT = Radio.exitLock;
+        return ('Dispatch', 'Station staff shutting the exits for ${Radio.exitLock.round()} s.');
+      default:
+        return super.hearRadio(p);
+    }
+  }
+
   SubwaySim(this.layout, {super.difficulty, super.firearm, super.seed}) : super(layout.toMap()) {
     player = Character('police', Team.cop, 200, 300, 100, anim: rng.next() * 3)
       ..isPlayer = true
@@ -501,6 +541,7 @@ class SubwaySim extends IndoorSim {
     t.t -= dt;
     switch (t.state) {
       case TrainState.away:
+        if (t.t <= 10 && t.t + dt > 10) radioIn('Dispatch', Phrase.status, 'Train arriving in 10 s.');
         if (t.t <= 0) {
           t
             ..state = TrainState.arriving
@@ -534,8 +575,9 @@ class SubwaySim extends IndoorSim {
         if (t.t <= 0) {
           t
             ..state = TrainState.away
-            ..t = 20
+            ..t = 20 + (_holdNext ? Radio.trainHold : 0)
             ..x = -len - 400;
+          _holdNext = false;
         }
     }
   }
@@ -651,6 +693,10 @@ class SubwaySim extends IndoorSim {
         final e = p.x < layout.width / 2 ? layout.exits[0] : layout.exits[1];
         final tx = exit ? e.x : step.x, ty = exit ? e.y : step.y;
         if (walkTo(p, tx, ty, p.speed, dt)) {
+          if (exit && exitsLocked) {
+            p.moving = false; // the gates are shut: wait at them
+            return;
+          }
           p.plan.removeAt(0);
           p.route = null;
           if (exit) {
@@ -733,6 +779,10 @@ class SubwaySim extends IndoorSim {
       return;
     }
     if (walkTo(k, to.x, to.y, 138, dt)) {
+      if (!to.train && exitsLocked) {
+        k.moving = false; // trapped at the shut gates
+        return;
+      }
       k.gone = true;
       _kaneEscaped(to.train ? 'He dived onto the train as the doors closed' : 'He ran up the stairs and out of the station');
     }
@@ -893,10 +943,11 @@ class SubwaySim extends IndoorSim {
       return;
     }
     time += dt;
+    exitLockT = math.max(0, exitLockT - dt);
     final p = player;
     p.tickTimers(dt);
     handleWeaponInput(dt);
-    final firing = steerPlayer(p, input, 165, dt, collide, camX: cam.x, camY: cam.y);
+    final firing = steerPlayer(p, input, 165, dt, collide, camX: cam.x, camY: cam.y, canMove: !bandaging) && !bandaging;
     final t = talkTo;
     if (t != null && !p.moving && !p.aiming) p.ang = angTo(p.x, p.y, t.x, t.y);
     if (firing && p.cool <= 0) {

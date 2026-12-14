@@ -1,8 +1,11 @@
 import 'dart:math' as math;
 
 import '../ai/crew_robber.dart' show Tactic;
+import '../combat/faction.dart';
+import '../combat/radio.dart';
 import '../combat/combat_sim.dart';
 import '../combat/shout.dart';
+import '../combat/suppression.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
 import '../core/angles.dart';
@@ -12,7 +15,6 @@ import '../core/v2.dart';
 import '../entities/character.dart';
 import '../entities/shots.dart';
 import '../events.dart';
-import '../input.dart';
 import '../world/map_data.dart';
 import '../world/movement.dart';
 import '../world/nav_grid.dart';
@@ -111,7 +113,13 @@ class Suspect extends Character {
   String get first => name?.split(' ').first ?? '';
 }
 
-enum SquadOrder { follow, hold }
+enum SquadOrder {
+  follow,
+  hold,
+
+  /// Hold where they stand and watch [SquadMate.watchAng] ("Cover me").
+  cover,
+}
 
 enum TaskKind { stack, entry, cuff }
 
@@ -144,6 +152,12 @@ class SquadMate extends Character {
   SquadOrder order = SquadOrder.follow;
   SquadTask? task;
   V2? holdAt;
+
+  /// The sector they watch under "Cover me".
+  double watchAng = 0;
+
+  /// The downed teammate they are going to revive ("Officer down").
+  SquadMate? medicFor;
   double repathT = 0, shotT = 0, aimT = 0.35, reviveT = 0, cuffT = 0;
   int shots = 3;
 
@@ -395,6 +409,133 @@ class RaidSim extends PlayerSim {
   List<SquadMate> get activeSquad => [for (final s in squad) if (!s.downed && s.floor == cur) s];
   int get leftInBuilding => allEnemies.where((e) => !e.cuffed && !e.dead).length;
 
+  // ------------------------------------------------------------------ radio
+
+  /// "Hold fire": the squad shoots only at a suspect who is aiming.
+  bool holdFire = false;
+
+  /// Floors where the squad already called for backup.
+  final Set<int> _backupCalled = {};
+
+  /// Where you came onto this floor: the squad falls back there.
+  V2 get entryPoint => docks
+      ? V2(190, 1320)
+      : cur == 0
+          ? V2(70, 450)
+          : arrive!;
+
+  @override
+  String get radioPartner {
+    final a = activeSquad;
+    return a.isEmpty ? 'Dispatch' : a.first.short;
+  }
+
+  @override
+  String statusReport() {
+    final civs = allCivs.toList(), freed = civs.where((c) => c.state != CivState.kneel && !c.dead).length;
+    final up = squad.where((m) => !m.downed && !m.dead).length;
+    return '$leftInBuilding left $_place, $freed of ${civs.length} ${docks ? 'workers' : 'civilians'} out, $up of ${squad.length} of Bravo up.';
+  }
+
+  @override
+  (String, String) hearRadio(Phrase p) {
+    final team = activeSquad, who = radioPartner;
+    if (team.isEmpty && p != Phrase.status && p != Phrase.officerDown) return (who, 'Nobody from Bravo on this floor.');
+    switch (p) {
+      case Phrase.backup:
+        orderFollow();
+        return (who, 'Coming to you.');
+      case Phrase.cover:
+        for (final m in team) {
+          m
+            ..order = SquadOrder.cover
+            ..task = null
+            ..holdAt = V2(m.x, m.y)
+            ..watchAng = player.ang
+            ..path = null;
+        }
+        return (who, 'Covering your sector.');
+      case Phrase.hold:
+        orderHold();
+        return (who, 'Holding.');
+      case Phrase.holdFire:
+        holdFire = true;
+        return (who, 'Holding fire unless they aim at us.');
+      case Phrase.weaponsFree:
+        holdFire = false;
+        return (who, 'Weapons free.');
+      case Phrase.moveUp:
+        _holdTeamAt(_reach(player.x, player.y, player.ang, Radio.moveUp), player.ang);
+        return (who, 'Moving up.');
+      case Phrase.fallBack:
+        final e = entryPoint;
+        _holdTeamAt(e, angTo(player.x, player.y, e.x, e.y));
+        return (who, 'Falling back.');
+      case Phrase.breach:
+        if (breach != null) return (who, 'Already breaching.');
+        if (nearDoor() == null) return (who, 'No door by you.');
+        startBreach();
+        return (who, 'Breaching.');
+      case Phrase.cuff:
+        Suspect? best;
+        var bd = Radio.cuffRange;
+        for (final e in floor.people) {
+          if (!e.surrendered || e.cuffed || e.dead) continue;
+          final d = e.distTo(player);
+          if (d < bd && !squad.any((m) => m.task?.who == e)) {
+            bd = d;
+            best = e;
+          }
+        }
+        if (best == null) return (who, 'Nobody to cuff.');
+        final e = best;
+        team.sort((a, b) => a.distTo(e).compareTo(b.distTo(e)));
+        final m = team.first
+          ..task = SquadTask.cuff(e)
+          ..path = path(team.first.x, team.first.y, e.x, e.y);
+        return (m.short, 'On it.');
+      case Phrase.officerDown:
+        final down = [for (final m in squad) if (m.downed && !m.dead && m.floor == cur) m];
+        final bandage = medic();
+        if (down.isEmpty || team.isEmpty) return (who, bandage);
+        final d = down.first;
+        team.sort((a, b) => a.distTo(d).compareTo(b.distTo(d)));
+        final m = team.first
+          ..medicFor = d
+          ..task = null
+          ..path = null;
+        return (m.short, 'Going to ${d.short}. $bandage');
+      case Phrase.status:
+      case Phrase.lockdown:
+        return super.hearRadio(p);
+    }
+  }
+
+  /// The furthest clear point up to [dist] from (x, y) along [ang] on this floor.
+  V2 _reach(double x, double y, double ang, double dist) {
+    final nav = floor.nav;
+    for (var d = dist; d > 20; d -= 20) {
+      final tx = x + dirX(ang) * d, ty = y + dirY(ang) * d;
+      if (nav.lineClear(x, y, tx, ty)) return V2(tx, ty);
+    }
+    return V2(x, y);
+  }
+
+  /// The squad on this floor holds in a line across [ang] at [at].
+  void _holdTeamAt(V2 at, double ang) {
+    final rx = -dirY(ang), ry = dirX(ang);
+    for (final m in activeSquad) {
+      final k = m.slot - 1.0;
+      final spot = V2(at.x + rx * k * 34, at.y + ry * k * 34);
+      m
+        ..order = SquadOrder.hold
+        ..task = null
+        ..medicFor = null
+        ..holdAt = floor.nav.lineClear(at.x, at.y, spot.x, spot.y) ? spot : at
+        ..path = null;
+    }
+  }
+
   Suspect? get dutch {
     for (final e in allEnemies) {
       if (e.dutch) return e;
@@ -405,8 +546,21 @@ class RaidSim extends PlayerSim {
   // ------------------------------------------------------------------ world helpers
 
   void collide(Character ch) => collideBoxes(ch, floor.solids, 24, 24, width - 24, height - 24);
-  bool sees(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, floor.vision);
-  bool shotClear(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, floor.solids);
+  bool sees(V2 a, V2 b) => coverClear(a, b, floor.vision);
+
+  @override
+  Iterable<Character> get suppressible => [player, ...activeSquad, ...floor.people];
+
+  @override
+  Iterable<Character> get criminals => [for (final f in floors) ...f.people];
+
+  @override
+  String crewLine(Faction f) => f.holds(docks ? 'the docks' : 'the building');
+  bool shotClear(V2 a, V2 b) => coverClear(a, b, floor.solids);
+
+  /// Furniture, and the docks' shipping containers.
+  @override
+  Iterable<Box> get coverBoxes => [...floor.furn.where((f) => f.cover), ...floor.walls.where((w) => w.color != null)];
   List<V2> path(double sx, double sy, double tx, double ty) => floor.nav.findPath(sx, sy, tx, ty, reach: 6, maxIter: 6000);
   bool walk(Character ch, double speed, double dt) => followPath(ch, speed, dt, collide);
   void radio(String text, [double t = 1.8]) => toast(text, t);
@@ -514,7 +668,7 @@ class RaidSim extends PlayerSim {
 
   bool _coordReady(Suspect e) {
     final h = e.holdSpot;
-    if (!difficulty.coord || h == null) return false;
+    if (!coord || h == null) return false;
     final dx = e.x - h.x, dy = e.y - h.y;
     return math.sqrt(dx * dx + dy * dy) < 14;
   }
@@ -723,16 +877,59 @@ class RaidSim extends PlayerSim {
           radio("${s.name}: I'm up. Thanks.");
           sfx(Sfx.arrest);
         }
-      } else {
+      } else if (!squad.any((m) => m.medicFor == s)) {
         s.reviveT = math.max(0, s.reviveT - dt);
       }
       return;
     }
+    // "Officer down": go and pick up a downed teammate
+    final hurt = s.medicFor;
+    if (hurt != null) {
+      if (!hurt.downed || hurt.dead || hurt.floor != cur) {
+        s.medicFor = null;
+      } else if (s.distTo(hurt) > 36) {
+        s.repathT -= dt;
+        if (s.path == null || s.path!.isEmpty || s.repathT <= 0) {
+          s
+            ..path = path(s.x, s.y, hurt.x, hurt.y)
+            ..repathT = 0.5;
+        }
+        walk(s, 170, dt);
+        s.aiming = false;
+        return;
+      } else {
+        s
+          ..moving = false
+          ..aiming = false;
+        if (hurt.reviveT == 0) radioIn(s.short, Phrase.cover, 'Reviving ${hurt.short}.');
+        hurt.reviveT += dt;
+        if (hurt.reviveT > 1.6) {
+          hurt
+            ..downed = false
+            ..hp = 50
+            ..reviveT = 0;
+          s.medicFor = null;
+          radio("${hurt.name}: I'm up. Thanks, ${s.short}.");
+          sfx(Sfx.arrest);
+        }
+        return;
+      }
+    }
+    // two or more of them hurt: they call for backup, once a floor
+    if (!_backupCalled.contains(cur) && activeSquad.length + squad.where((m) => m.downed && m.floor == cur).length > 1) {
+      final hit = squad.where((m) => m.floor == cur && !m.dead && (m.downed || m.hp < 50)).length;
+      if (hit >= 2) {
+        _backupCalled.add(cur);
+        radioIn(s.short, Phrase.backup, "We're taking hits.", true);
+      }
+    }
     // engage the nearest armed suspect in sight
     Suspect? tgt;
-    var td = 560.0;
+    final covering = s.order == SquadOrder.cover;
+    var td = covering ? 700.0 : 560.0;
     for (final e in f.people) {
       if (!e.live || e.stun > 0) continue;
+      if (covering && wrapAng(angTo(s.x, s.y, e.x, e.y) - s.watchAng).abs() > 0.8) continue;
       final d = e.distTo(s);
       if (d < td && sees(s, e)) {
         td = d;
@@ -743,7 +940,8 @@ class RaidSim extends PlayerSim {
       s
         ..aiming = true
         ..ang = angTo(s.x, s.y, tgt.x, tgt.y);
-      if (shotClear(s, tgt)) {
+      // "Hold fire": only at a suspect who is aiming
+      if (shotClear(s, tgt) && (!holdFire || tgt.aiming)) {
         s
           ..aimT -= dt
           ..shotT -= dt;
@@ -759,7 +957,12 @@ class RaidSim extends PlayerSim {
             ..aimT = rand(0.5, 0.9);
         }
         if (s.task?.kind != TaskKind.entry) {
-          s.moving = false;
+          // the suspect has their head down: close in while the others keep them there
+          if (pinned(tgt) && s.distTo(tgt) > Suppress.moveUpTo) {
+            moveToward(s, tgt.x, tgt.y, 110, dt, collide);
+          } else {
+            s.moving = false;
+          }
           return;
         }
       }
@@ -768,9 +971,10 @@ class RaidSim extends PlayerSim {
         ..aiming = false
         ..aimT = math.max(s.aimT, 0.35);
     }
-    // cuff suspects who have given up nearby
-    Suspect? sur;
-    for (final e in f.people) {
+    // cuff suspects who have given up nearby, or the one you sent them to ("Cuff them")
+    final sent = s.task?.kind == TaskKind.cuff ? s.task!.who : null;
+    Suspect? sur = sent != null && sent.surrendered && !sent.cuffed && !sent.dead ? sent : null;
+    for (final e in sur == null ? f.people : const <Suspect>[]) {
       if (!e.surrendered || e.cuffed || e.dead || e.distTo(s) >= 520) continue;
       if (!(sees(s, e) || f.roomAt(e.x, e.y) == f.roomAt(s.x, s.y))) continue;
       if (squad.any((o) => o != s && o.task?.who == e)) continue;
@@ -825,7 +1029,7 @@ class RaidSim extends PlayerSim {
     // follow in a loose wedge behind you, or hold position
     double tx, ty;
     final hold = s.holdAt;
-    if (s.order == SquadOrder.hold && hold != null) {
+    if ((s.order == SquadOrder.hold || s.order == SquadOrder.cover) && hold != null) {
       tx = hold.x;
       ty = hold.y;
     } else {
@@ -855,7 +1059,8 @@ class RaidSim extends PlayerSim {
       walk(s, d > 70 ? 190 : 150, dt);
     } else {
       s.moving = false;
-      if (tgt == null) s.ang += clampTo(wrapAng(p.ang - s.ang), -3 * dt, 3 * dt);
+      final face = s.order == SquadOrder.cover ? s.watchAng : p.ang;
+      if (tgt == null) s.ang += clampTo(wrapAng(face - s.ang), -3 * dt, 3 * dt);
     }
   }
 
@@ -912,7 +1117,7 @@ class RaidSim extends PlayerSim {
   }
 
   void _enemyStep(Suspect e, double dt) {
-    final f = floor, coord = difficulty.coord;
+    final f = floor, coord = this.coord;
     e
       ..anim += dt
       ..fireT = math.max(0, e.fireT - dt)
@@ -958,11 +1163,11 @@ class RaidSim extends PlayerSim {
     }
     if (tgt != null) {
       e.seeT += dt;
-      if (!e.alert && e.seeT > (td < 200 ? 0.2 : 0.5) * difficulty.react) {
+      if (!e.alert && e.seeT > (td < 200 ? 0.2 : 0.5) * crimReact) {
         e
           ..alert = true
           ..mode = SuspectMode.combat
-          ..aimT = 0.6 * difficulty.react;
+          ..aimT = 0.6 * crimReact;
         _alertFloor(e.x, e.y, difficulty.hear);
       }
       if (e.alert) {
@@ -980,6 +1185,13 @@ class RaidSim extends PlayerSim {
       e.seeT = math.max(0, e.seeT - dt);
     }
     if (e.dutch && _dutchStep(e, dt)) return;
+    if (pinned(e)) {
+      // rounds cracking past: head down, hold still, hold fire
+      e
+        ..moving = false
+        ..aiming = false;
+      return;
+    }
     if (e.mode == SuspectMode.guard) {
       e
         ..moving = false
@@ -1019,7 +1231,7 @@ class RaidSim extends PlayerSim {
         }
         if (e.shots <= 0) {
           e
-            ..shots = e.gun!.burst
+            ..shots = crimBurst(e)
             ..shotT = 0.6;
         }
       } else {
@@ -1052,12 +1264,26 @@ class RaidSim extends PlayerSim {
         walk(e, 100, dt);
         return;
       }
+      if (charging(e) && e.distTo(tgt) > 70) {
+        // wounded and fanatical: straight at them, firing as they come
+        e
+          ..moving = true
+          ..x += dirX(e.ang) * 115 * e.pace * dt
+          ..y += dirY(e.ang) * 115 * e.pace * dt
+          ..shotT -= dt;
+        collide(e);
+        if (e.shotT <= 0) {
+          crimFire(e, e.ang, 0.04);
+          e.shotT = e.gun!.cycle * 1.5;
+        }
+        return;
+      }
       if (e.strafeT > 0) {
         e
           ..strafeT -= dt
           ..moving = true
-          ..x += dirX(e.strafeA) * 90 * dt
-          ..y += dirY(e.strafeA) * 90 * dt;
+          ..x += dirX(e.strafeA) * 90 * e.pace * dt
+          ..y += dirY(e.strafeA) * 90 * e.pace * dt;
         collide(e);
         return;
       }
@@ -1073,8 +1299,8 @@ class RaidSim extends PlayerSim {
       }
       if (e.shots <= 0 && e.shotT <= 0) {
         e
-          ..shots = e.gun!.burst
-          ..aimT = crimAim(e, 1.6)
+          ..shots = crimBurst(e)
+          ..aimT = crimPause(e)
           ..strafeT = 0.4
           ..strafeA = e.ang + (rng.next() < 0.5 ? 1.57 : -1.57);
         if (coord) {
@@ -1220,7 +1446,7 @@ class RaidSim extends PlayerSim {
     s
       ..alert = true
       ..mode = SuspectMode.combat
-      ..aimT = 0.6 * difficulty.react
+      ..aimT = 0.6 * crimReact
       ..lastKnown = V2(player.x, player.y)
       ..intelT = time;
     _alertFloor(s.x, s.y, difficulty.hear);
@@ -1276,7 +1502,7 @@ class RaidSim extends PlayerSim {
     p.tickTimers(dt);
     if (!p.out) {
       handleWeaponInput(dt);
-      final firing = steerPlayer(p, input, 160, dt, collide, camX: cam.x, camY: cam.y, zoom: cam.zoom);
+      final firing = steer(160, dt, collide, camX: cam.x, camY: cam.y, zoom: cam.zoom);
       if (firing && p.cool <= 0 && useWeapon(p) && p.weapon == Weapon.gun) loudNoise();
       _squadResupply(dt);
       batonTick(p, f.people.where((e) => e.live), (c) {
@@ -1374,7 +1600,7 @@ class RaidSim extends PlayerSim {
   bool _bullet(Bullet b) {
     final f = floor, p = player;
     for (final s in f.solids) {
-      if (pointInRect(b.x, b.y, s)) {
+      if (pointInRect(b.x, b.y, s) && stopsBullet(b, s)) {
         spark(b.x, b.y);
         return true;
       }
@@ -1385,7 +1611,7 @@ class RaidSim extends PlayerSim {
         final dx = c.x - b.x, dy = c.y - b.y;
         if (math.sqrt(dx * dx + dy * dy) >= c.r + 1) continue;
         c
-          ..hp -= b.dmg
+          ..hp -= gunHit(c, b.dmg)
           ..hitT = 0.18;
         spark(b.x, b.y, color: SparkColors.hit, n: 5);
         sfx(Sfx.hit);
@@ -1405,6 +1631,7 @@ class RaidSim extends PlayerSim {
             ..bleed = difficulty.bleedOut;
           downs++;
           radio('Officer down! ${c.name} is hit. Get to them within ${c.bleed.round()}s!', 2.4);
+          radioIn(c.short, Phrase.officerDown, 'Get to me within ${c.bleed.round()}s!');
         }
         return true;
       }
@@ -1456,7 +1683,7 @@ class RaidSim extends PlayerSim {
         sfx(Sfx.zap);
       } else {
         spark(b.x, b.y, color: SparkColors.hit, n: 5);
-        hurtEnemy(e, b.dmg);
+        hurtEnemy(e, gunHit(e, b.dmg));
       }
       return true;
     }
@@ -1543,6 +1770,7 @@ class RaidSim extends PlayerSim {
         if (d != null) ('Kovač', d.dead ? 'Dead' : d.cuffed ? 'Arrested' : 'Escaped'),
         ('Officers lost', '$lost'),
         ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),
+        if (faction != Faction.none) ('Crew', faction.label),
       ],
     );
   }

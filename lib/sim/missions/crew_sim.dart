@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../ai/crew_robber.dart';
+import '../combat/faction.dart';
 import '../combat/shout.dart';
 import '../combat/weapons.dart';
 import '../entities/character.dart';
@@ -8,7 +9,6 @@ import '../core/geometry.dart';
 import '../core/v2.dart';
 import '../entities/shots.dart';
 import '../events.dart';
-import '../input.dart';
 import 'indoor_sim.dart';
 
 export 'mission_stats.dart';
@@ -21,6 +21,15 @@ abstract class CrewSim extends IndoorSim {
   CrewSim(super.map, {super.difficulty, super.firearm, super.seed});
 
   final List<CrewRobber> robbers = [];
+
+  @override
+  Iterable<Character> get suppressible => [player, ...robbers];
+
+  @override
+  Iterable<Character> get criminals => robbers;
+
+  @override
+  String crewLine(Faction f) => f.holds('the bank');
 
   /// Robbers cuffed before they ever noticed the player.
   int silent = 0;
@@ -134,7 +143,7 @@ abstract class CrewSim extends IndoorSim {
     }
     if (p.out) return;
     handleWeaponInput(dt);
-    final firing = steerPlayer(p, input, speed, dt, collide, camX: cam.x, camY: cam.y, zoom: cam.zoom);
+    final firing = steer(speed, dt, collide, camX: cam.x, camY: cam.y, zoom: cam.zoom);
     if (firing && p.cool <= 0 && useWeapon(p) && p.weapon == Weapon.gun) onShotsFired();
     batonTick(p, robbers.where((r) => !r.surrendered), (t) {
       final r = t as CrewRobber;
@@ -158,7 +167,7 @@ abstract class CrewSim extends IndoorSim {
   void stepCrewBullets(double dt, {bool Function(Bullet b)? hitOthers}) {
     final p = player;
     stepBullets(dt, (b) {
-      if (_blocked(b.x, b.y) || b.y > map.worldHeight || b.x < 0 || b.x > map.width) {
+      if (_blocked(b) || b.y > map.worldHeight || b.x < 0 || b.x > map.width) {
         spark(b.x, b.y);
         return true;
       }
@@ -188,7 +197,7 @@ abstract class CrewSim extends IndoorSim {
             toast('Tased! Cuff them before they recover', 1.4);
           } else {
             spark(b.x, b.y, color: SparkColors.hit, n: 5);
-            hurt(r, b.dmg);
+            hurt(r, gunHit(r, b.dmg));
           }
           return true;
         }
@@ -196,7 +205,7 @@ abstract class CrewSim extends IndoorSim {
       }
       // a robber's bullet
       if (!p.out && _d(p, b) < p.r + 1) {
-        p.hp -= b.dmg;
+        p.hp -= gunHit(p, b.dmg);
         p.hitT = 0.18;
         p.lastHit = time;
         notePain(b.owner);
@@ -235,9 +244,9 @@ abstract class CrewSim extends IndoorSim {
     }
   }
 
-  bool _blocked(double x, double y) {
+  bool _blocked(Bullet b) {
     for (final s in map.solids) {
-      if (pointInRect(x, y, s)) return true;
+      if (pointInRect(b.x, b.y, s) && stopsBullet(b, s)) return true;
     }
     return false;
   }

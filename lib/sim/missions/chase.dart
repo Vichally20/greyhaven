@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../combat/faction.dart';
+import '../combat/radio.dart';
 import '../combat/shout.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
@@ -9,9 +11,9 @@ import '../core/v2.dart';
 import '../entities/character.dart';
 import '../entities/shots.dart';
 import '../events.dart';
-import '../input.dart';
 import '../vehicles/car.dart';
 import '../vehicles/city.dart';
+import '../vehicles/damage.dart';
 import 'mission_stats.dart';
 import 'player_sim.dart';
 
@@ -25,7 +27,7 @@ const double _w = 1280, _h = 720;
 /// `crashGetaway` and `runnerAI` add to a character.
 class Runner extends Character {
   Runner(double x, double y, {required this.headA, required this.base, required this.shootCD, super.anim})
-      : super('robber', Team.robber, x, y, 2);
+    : super('robber', Team.robber, x, y, 2);
 
   /// Seconds until they may stop and shoot, and the burst in progress.
   double shootCD;
@@ -52,13 +54,6 @@ class Runner extends Character {
   V2? lastPos;
 }
 
-/// A puff of smoke from the crashed or spinning getaway car.
-class Smoke {
-  Smoke(this.x, this.y, this.r, this.t);
-
-  double x, y, r, t;
-}
-
 /// Something the HUD tracks: the getaway car, then each runner.
 class ChaseTarget {
   const ChaseTarget(this.label, this.d, this.x, this.y, this.status);
@@ -78,7 +73,8 @@ enum ChasePhase { drive, foot }
 /// web game's `chaseNew`, `chaseUpdate`, the traffic, getaway and runner AI, `toggleCar`
 /// and `chaseEnd`. Story mode and the menu demo are not part of this port yet.
 class ChaseSim extends PlayerSim {
-  ChaseSim(this.carSizes, {this.demo = false, super.difficulty, super.firearm, super.seed}) : city = CityGrid(carSizes) {
+  ChaseSim(this.carSizes, {this.demo = false, super.difficulty, super.firearm, super.seed})
+    : city = CityGrid(carSizes) {
     const east = Heading(1, 0);
     pcar = Car('car_police', 260, 75, math.pi / 2, CarRole.player, carSizes, 4 * pxm);
     gcar = Car('car_armored', 1060, 25, math.pi / 2, CarRole.getaway, carSizes, 16 * pxm)..setRoute(Axis.h, 0, east, 0);
@@ -98,17 +94,16 @@ class ChaseSim extends PlayerSim {
     Firearm firearm = Firearm.pistol,
     int? seed,
     bool demo = false,
-  }) =>
-      ChaseSim(
-        {
-          for (final e in (json['carSizes'] as Map<String, dynamic>).entries)
-            e.key: (w: (e.value[0] as num).toDouble(), h: (e.value[1] as num).toDouble()),
-        },
-        demo: demo,
-        difficulty: difficulty,
-        firearm: firearm,
-        seed: seed,
-      );
+  }) => ChaseSim(
+    {
+      for (final e in (json['carSizes'] as Map<String, dynamic>).entries)
+        e.key: (w: (e.value[0] as num).toDouble(), h: (e.value[1] as num).toDouble()),
+    },
+    demo: demo,
+    difficulty: difficulty,
+    firearm: firearm,
+    seed: seed,
+  );
 
   final CarSizes carSizes;
   final CityGrid city;
@@ -130,9 +125,38 @@ class ChaseSim extends PlayerSim {
   void sfx(Sfx s) {
     if (!demo) super.sfx(s);
   }
+
   late final Car pcar, gcar;
   final List<Car> traffic = [];
   final List<Runner> runners = [];
+
+  @override
+  Iterable<Character> get suppressible => [if (!inCar) player, ...runners];
+
+  @override
+  Iterable<Character> get criminals => runners;
+
+  /// The menu demo stays a plain crew.
+  @override
+  bool get hasCrew => !demo;
+
+  @override
+  String crewLine(Faction f) => f.are('in the getaway truck');
+
+  @override
+  bool get bandageHere => !inCar;
+
+  /// Cover on foot: parked cars and wrecks near you.
+  @override
+  Iterable<Box> get coverBoxes => [
+    for (final s in city.solidsAt(player.x, player.y))
+      if (s.car) s,
+    for (final c in cars)
+      if (c.coverBox != null && (c.x - player.x).abs() < 400 && (c.y - player.y).abs() < 400) c.coverBox!,
+  ];
+
+  /// Traffic you have damaged, by ramming or shooting (bystander damage counts against you).
+  final Set<Car> bystanders = {};
   final List<Skid> skids = [];
   final List<Smoke> smoke = [];
 
@@ -155,9 +179,10 @@ class ChaseSim extends PlayerSim {
   double get py => inCar ? pcar.y : player.y;
 
   bool get canExit => inCar && pcar.speed <= 3 * pxm;
-  bool get canEnter => !inCar && _hyp(player.x - pcar.x, player.y - pcar.y) < 70;
+  bool get canEnter => !inCar && !pcar.hull.wrecked && _hyp(player.x - pcar.x, player.y - pcar.y) < 70;
 
-  bool inView(double x, double y, [double m = 120]) => x > camX - m && x < camX + _w + m && y > camY - m && y < camY + _h + m;
+  bool inView(double x, double y, [double m = 120]) =>
+      x > camX - m && x < camX + _w + m && y > camY - m && y < camY + _h + m;
 
   Iterable<Car> get cars sync* {
     yield pcar;
@@ -188,6 +213,10 @@ class ChaseSim extends PlayerSim {
         ..brake = 1
         ..hand = false;
     } else if (_hyp(p.x - c.x, p.y - c.y) < 70) {
+      if (c.hull.wrecked) {
+        toast('Your car is wrecked', 1.2);
+        return;
+      }
       inCar = true;
       if (ammo.refill() > 0) toast('Restocked from the car', 1.4);
     }
@@ -199,8 +228,8 @@ class ChaseSim extends PlayerSim {
       ..throttle = i.keyUp
           ? 1
           : i.keyDown
-              ? -1
-              : 0
+          ? -1
+          : 0
       ..steer = (i.keyRight ? 1 : 0) - (i.keyLeft ? 1.0 : 0)
       ..brake = i.brake ? 1 : 0
       ..hand = i.handbrake;
@@ -252,7 +281,8 @@ class ChaseSim extends PlayerSim {
       ..hand = false;
     if (p.stun > 0) p.stun -= dt;
     // on foot at 7.7 m/s; aim and fire with the right thumb on a phone, the mouse on a computer
-    final firing = steerPlayer(p, input, 7.7 * pxm, dt, (_) {}, camX: camX, camY: camY, canMove: p.stun <= 0);
+    // steer() so parked cars and wrecks work as cover
+    final firing = steer(7.7 * pxm, dt, (_) {}, camX: camX, camY: camY, canMove: p.stun <= 0);
     p
       ..cool = math.max(0, p.cool - dt)
       ..fireT = math.max(0, p.fireT - dt);
@@ -302,22 +332,38 @@ class ChaseSim extends PlayerSim {
       if (t.bump > 0) t.bump -= dt;
       _trafficAI(t, walkers);
     }
-    if (!g.crashed) stepCar(g, dt, g.top ?? 29 * pxm, 10.5 * pxm, skids);
-    stepCar(pc, dt, 37 * pxm, 14 * pxm, skids);
-    for (final t in traffic) {
-      stepCar(t, dt, 16 * pxm, 6 * pxm, skids);
-    }
     final all = [pc, g, ...traffic];
-    if (g.crashed) g.vx = g.vy = g.av = 0;
+    // flat tyres pull the steering
+    for (final c in all) {
+      if (c.hull.flats > 0) c.steer = clampTo(c.steer + c.hull.pull, -1, 1);
+    }
+    boxT = math.max(0, boxT - dt);
+    if (spikeT > 0) {
+      spikeT -= dt;
+      if (spikeT <= 0) _spikes();
+    }
+    final boxed = boxT > 0 ? Radio.boxPace : 1.0;
+    if (!g.crashed) stepCar(g, dt, (g.top ?? 29 * pxm) * g.hull.pace * boxed, 10.5 * pxm, skids);
+    if (!pc.hull.wrecked) stepCar(pc, dt, 37 * pxm * pc.hull.pace, 14 * pxm, skids);
+    for (final t in traffic) {
+      if (!t.hull.wrecked) stepCar(t, dt, 16 * pxm * t.hull.pace, 6 * pxm, skids);
+    }
+    _still(all);
     for (var i = 0; i < all.length; i++) {
       for (var j = i + 1; j < all.length; j++) {
         collideCars(all[i], all[j]);
       }
     }
-    if (g.crashed) g.vx = g.vy = g.av = 0;
+    _still(all);
     for (final c in all) {
       collideSolids(c);
     }
+    // burning cars burn out; a new wreck keeps its place as cover
+    for (final c in all) {
+      if (c.hull.tick(dt)) _wrecked(c);
+      if (c.hull.wrecked) c.coverBox ??= c.bounds;
+    }
+    if (pc.hull.wrecked && inCar) _bailOut();
     topSpeed = math.max(topSpeed, pc.speed / pxm);
 
     // people
@@ -403,6 +449,9 @@ class ChaseSim extends PlayerSim {
 
     // smoke
     if (g.crashed && rng.next() < 0.4) smoke.add(Smoke(g.x + rand(-10, 10), g.y + rand(-10, 10), 6, 1.6));
+    for (final c in all) {
+      if (c.hull.stage.index >= CarStage.smoking.index && inView(c.x, c.y)) _carSmoke(c);
+    }
     if (g.spin && rng.next() < 0.6) smoke.add(Smoke(g.x, g.y, 5, 0.9));
     for (final s in smoke) {
       s
@@ -414,7 +463,7 @@ class ChaseSim extends PlayerSim {
     stepEffects(dt);
 
     if (demo) {
-      if (g.crashed || g.escaped || time > 75) _demoEnd += dt;
+      if (g.crashed || g.escaped || pc.hull.wrecked || time > 75) _demoEnd += dt;
       input.clearOneShots();
       return;
     }
@@ -433,13 +482,21 @@ class ChaseSim extends PlayerSim {
   /// One bullet sub-step: buildings, cars, then people. Port of the bullet loop in
   /// `chaseUpdate`.
   bool _bullet(Bullet b, List<Car> all) {
-    if (pointBlocked(b.x, b.y, 0, city.solidsAt(b.x, b.y, 0))) {
-      spark(b.x, b.y);
-      return true;
+    // your rounds pass over the parked car you are in cover behind
+    for (final s in city.solidsAt(b.x, b.y, 0)) {
+      if (b.x > s.x && b.x < s.x + s.w && b.y > s.y && b.y < s.y + s.h && stopsBullet(b, s)) {
+        spark(b.x, b.y);
+        return true;
+      }
     }
     for (final c in all) {
-      if ((c.x - b.x).abs() < 60 && (c.y - b.y).abs() < 60 && c.circles().any((q) => _hyp(q[0] - b.x, q[1] - b.y) < c.wid / 2)) {
+      if ((c.x - b.x).abs() < 60 &&
+          (c.y - b.y).abs() < 60 &&
+          c.circles().any((q) => _hyp(q[0] - b.x, q[1] - b.y) < c.wid / 2)) {
+        final box = c.coverBox;
+        if (box != null && !stopsBullet(b, box)) continue;
         spark(b.x, b.y, color: SparkColors.car);
+        _shootCar(c, b);
         return true;
       }
     }
@@ -447,7 +504,7 @@ class ChaseSim extends PlayerSim {
     if (b.team == Team.robber) {
       if (!inCar && !p.out && _hyp(p.x - b.x, p.y - b.y) < p.r + 1) {
         p
-          ..hp -= b.dmg
+          ..hp -= gunHit(p, b.dmg)
           ..hitT = 0.18
           ..lastHit = time;
         notePain(b.owner);
@@ -481,7 +538,7 @@ class ChaseSim extends PlayerSim {
           return true;
         }
         r
-          ..hp -= b.dmg
+          ..hp -= gunHit(r, b.dmg)
           ..stun = math.max(r.stun, 0.35)
           ..shooting = false;
         spark(b.x, b.y, color: SparkColors.hit, n: 5);
@@ -507,7 +564,12 @@ class ChaseSim extends PlayerSim {
       for (final q in b.circles()) {
         final dx = q[0] - p[0], dy = q[1] - p[1], d = _hyp(dx, dy), m = ra + rb;
         if (d >= m || d < 0.01) continue;
-        final nx = dx / d, ny = dy / d, pen = m - d, ia = 1 / a.mass, ib = 1 / b.mass, s = ia + ib;
+        // wrecks and the crashed truck do not budge
+        final ia = a.hull.wrecked || a.crashed ? 0.0 : 1 / a.mass,
+            ib = b.hull.wrecked || b.crashed ? 0.0 : 1 / b.mass,
+            s = ia + ib;
+        if (s == 0) continue;
+        final nx = dx / d, ny = dy / d, pen = m - d;
         a
           ..x -= nx * pen * ia / s
           ..y -= ny * pen * ia / s;
@@ -539,6 +601,8 @@ class ChaseSim extends PlayerSim {
           }
         }
         for (final (me, other) in [(a, b), (b, a)]) {
+          // a crash dents both cars; traffic you hit counts against you
+          if (imp > CarDamage.ramMin) _damageCar(me, imp * CarDamage.ram, byPlayer: other.role == CarRole.player);
           if (me.role == CarRole.getaway && other.role == CarRole.player && !me.spin && !me.crashed && imp > 2.5) {
             final dmg = (imp * 5.5).roundToDouble();
             me.control = math.max(0, me.control - dmg);
@@ -575,7 +639,9 @@ class ChaseSim extends PlayerSim {
     final r = c.wid / 2;
     for (final p in c.circles()) {
       for (final s in solids) {
-        if ((p[0] - (s.x + s.w / 2)).abs() > s.w / 2 + r + 2 || (p[1] - (s.y + s.h / 2)).abs() > s.h / 2 + r + 2) continue;
+        if ((p[0] - (s.x + s.w / 2)).abs() > s.w / 2 + r + 2 || (p[1] - (s.y + s.h / 2)).abs() > s.h / 2 + r + 2) {
+          continue;
+        }
         final o = V2(p[0], p[1]);
         if (!circleRectPush(o, r, s)) continue;
         final dx = o.x - p[0], dy = o.y - p[1], d = _hyp(dx, dy) == 0 ? 1.0 : _hyp(dx, dy), nx = dx / d, ny = dy / d;
@@ -591,6 +657,7 @@ class ChaseSim extends PlayerSim {
             ..vy -= 1.3 * vn * ny;
           final imp = -vn / pxm;
           c.av += ((p[0] - c.x) * ny - (p[1] - c.y) * nx) * imp * 0.004;
+          if (imp > CarDamage.wallMin) _damageCar(c, imp * CarDamage.wall);
           if (imp > 5) {
             spark(o.x - nx * r, o.y - ny * r, n: 10);
             sfx(Sfx.crash);
@@ -677,11 +744,18 @@ class ChaseSim extends PlayerSim {
     return r < 0.5
         ? Turn.s
         : r < 0.75
-            ? Turn.l
-            : Turn.r;
+        ? Turn.l
+        : Turn.r;
   }
 
   void _trafficAI(Car t, List<Character> people) {
+    if (t.hull.wrecked) {
+      t
+        ..throttle = 0
+        ..brake = 1
+        ..steer = 0;
+      return;
+    }
     if (t.bump > 0) {
       t
         ..throttle = 0
@@ -703,7 +777,9 @@ class ChaseSim extends PlayerSim {
       }
     }
     if (t.creepT > 0) t.creepT -= 1 / 60;
-    final free = t.creepT > 0 ? math.max(70.0, freeAhead(t, [pcar], people)) : freeAhead(t, [...traffic, pcar, gcar], people);
+    final free = t.creepT > 0
+        ? math.max(70.0, freeAhead(t, [pcar], people))
+        : freeAhead(t, [...traffic, pcar, gcar], people);
     final target = t.cruise * (diff > 0.35 || t.turn == Turn.l || t.turn == Turn.r ? 0.55 : 1), sp = t.speed;
     if (free < 60) {
       t
@@ -728,6 +804,67 @@ class ChaseSim extends PlayerSim {
   }
 
   // ------------------------------------------------------------------ the getaway car
+
+  /// The driver's turn, called out by dispatch now and then.
+  Turn _callTurn(Car g) {
+    final t = _getawayTurn(g);
+    if (t != Turn.s && time - _turnCalled > 4) {
+      _turnCalled = time;
+      radioIn('Dispatch', Phrase.status, 'Suspect turning ${t == Turn.l ? 'left' : 'right'} ahead.');
+    }
+    return t;
+  }
+
+  double _turnCalled = -9;
+
+  // ------------------------------------------------------------------ radio
+
+  /// Seconds left of "Need backup" (units boxing the truck in) and until the spike strip.
+  double boxT = 0, spikeT = 0;
+
+  /// The menu demo stays off the air.
+  @override
+  void radioIn(String who, Phrase phrase, [String detail = '', bool urgent = false]) {
+    if (!demo) super.radioIn(who, phrase, detail, urgent);
+  }
+
+  @override
+  String statusReport() {
+    final g = gcar;
+    if (!g.crashed && !g.escaped) {
+      final d = _hyp(g.x - pcar.x, g.y - pcar.y) / pxm;
+      return 'Truck ${d.round()} m ahead of your car, ${g.control.round()}% control.';
+    }
+    final free = runners.where((r) => !r.out && !r.escaped).length, caught = runners.where((r) => r.out && !r.dead).length;
+    return '$free of the crew running, $caught in custody.';
+  }
+
+  @override
+  (String, String) hearRadio(Phrase p) {
+    final g = gcar, rolling = !g.crashed && !g.escaped;
+    switch (p) {
+      case Phrase.backup:
+        if (!rolling) return ('Dispatch', "They're out of the truck. You're on your own.");
+        if (!spend(p)) return ('Dispatch', 'Every unit is already on them.');
+        boxT = Radio.boxTime;
+        return ('Dispatch', 'Units boxing them in for ${Radio.boxTime.round()} s.');
+      case Phrase.lockdown:
+        if (!rolling) return ('Dispatch', "They're out of the truck.");
+        if (!spend(p)) return ('Dispatch', 'The spike strip is used.');
+        spikeT = Radio.spikeTime;
+        return ('Dispatch', 'Spike strip going down ahead of them.');
+      default:
+        return super.hearRadio(p);
+    }
+  }
+
+  /// The spike strip: one of the truck's tyres goes, if it is still rolling.
+  void _spikes() {
+    final g = gcar;
+    if (g.crashed || g.escaped) return;
+    g.hull.blowTyre(rng.next() < 0.5 ? -1 : 1);
+    radioIn('Dispatch', Phrase.lockdown, 'Spikes got them: a tyre is gone.', true);
+  }
 
   /// At each crossing the driver mostly turns away from you, preferring straight on.
   Turn _getawayTurn(Car g) {
@@ -815,15 +952,16 @@ class ChaseSim extends PlayerSim {
       }
       route.lane = bestLane;
     }
-    final diff = followRoute(g, _getawayTurn);
+    final diff = followRoute(g, _callTurn);
     final free = freeAhead(g, others, const []);
     final turning = g.turn == Turn.l || g.turn == Turn.r;
     final gap = _hyp(g.x - px, g.y - py) / pxm;
-    g.top = (gap < 150
+    g.top =
+        (gap < 150
             ? 27
             : gap < 350
-                ? 24
-                : 22) *
+            ? 24
+            : 22) *
         pxm;
     final target = turning || diff > 0.4 ? 12 * pxm : g.top!;
     if (free < 80) {
@@ -858,14 +996,21 @@ class ChaseSim extends PlayerSim {
     sfx(Sfx.crash);
     shake = 10;
     toast('They crashed and bailed! Get out and chase them on foot', 3);
+    radioIn('Dispatch', Phrase.status, "They've bailed. Three on foot.");
     final away = angTo(px, py, g.x, g.y);
     const offs = [-1.1, 1.1, math.pi];
     for (var i = 0; i < 3; i++) {
       final a = away + offs[i];
       final anim = rng.next() * 3;
       final gun = i == 2 && rng.next() < difficulty.rifle * 1.5 ? CrimGun.rifle : CrimGun.pistol;
-      final r = Runner(g.x + dirX(a) * 34, g.y + dirY(a) * 34,
-          headA: a, shootCD: rand(1.5, 3), base: rand(6.0, 6.5) * pxm, anim: anim);
+      final r = Runner(
+        g.x + dirX(a) * 34,
+        g.y + dirY(a) * 34,
+        headA: a,
+        shootCD: rand(1.5, 3),
+        base: rand(6.0, 6.5) * pxm,
+        anim: anim,
+      );
       runners.add(armCriminal(r, gun) as Runner);
     }
   }
@@ -897,7 +1042,8 @@ class ChaseSim extends PlayerSim {
     final p = player;
     return [
       for (final r in runners)
-        if (!r.out && !r.escaped && r.stun <= 0 && r.distTo(p) < Shout.range && city.lineClear(r.x, r.y, p.x, p.y)) (r, true),
+        if (!r.out && !r.escaped && r.stun <= 0 && r.distTo(p) < Shout.range && city.lineClear(r.x, r.y, p.x, p.y))
+          (r, true),
     ];
   }
 
@@ -936,7 +1082,7 @@ class ChaseSim extends PlayerSim {
         r
           ..shooting = false
           ..aiming = false
-          ..shootCD = rand(2.6, 4.6) * difficulty.react;
+          ..shootCD = rand(2.6, 4.6) * crimReact;
       }
       return;
     }
@@ -954,7 +1100,8 @@ class ChaseSim extends PlayerSim {
         r.shootCD <= 0 &&
         d > 50 &&
         d < (r.gun == CrimGun.rifle ? 420 : 330) &&
-        city.lineClear(r.x, r.y, p.x, p.y)) {
+        city.lineClear(r.x, r.y, p.x, p.y) &&
+        coverClear(r, p, const [])) {
       r
         ..shooting = true
         ..shots = r.gun == CrimGun.rifle ? 3 : 2
@@ -1010,13 +1157,84 @@ class ChaseSim extends PlayerSim {
     final want = r.wantA;
     if (want != null) r.headA += clampTo(wrapAng(want - r.headA), -7 * dt, 7 * dt);
     r
-      ..x += dirX(r.headA) * r.speed * dt
-      ..y += dirY(r.headA) * r.speed * dt
+      ..x += dirX(r.headA) * r.speed * r.pace * dt
+      ..y += dirY(r.headA) * r.speed * r.pace * dt
       ..moving = true
       ..aiming = false
       ..ang = r.headA;
     for (final s in solids) {
       circleRectPush(r, r.r, s);
+    }
+  }
+
+  // ------------------------------------------------------------------ car damage
+
+  /// Wrecks and the crashed truck stay where they are.
+  void _still(List<Car> all) {
+    for (final c in all) {
+      if (c.crashed || c.hull.wrecked) c.vx = c.vy = c.av = 0;
+    }
+  }
+
+  /// [c] takes [dmg]; damage you do to traffic counts against you.
+  void _damageCar(Car c, double dmg, {bool byPlayer = false}) {
+    final bystander = byPlayer && c.role == CarRole.traffic;
+    if (bystander && bystanders.add(c) && bystanders.length == 1) toast('Civilian car hit: careful', 1.6);
+    if (c.hull.hit(dmg, player: bystander)) _wrecked(c);
+  }
+
+  /// A round hit [c]: damage by the gun, and a tyre near either end, a third of the time.
+  void _shootCar(Car c, Bullet b) {
+    final dmg = CarDamage.ofRound(b);
+    if (dmg <= 0) return;
+    _damageCar(c, dmg, byPlayer: b.owner.isPlayer);
+    final dx = b.x - c.x, dy = b.y - c.y, along = dx * c.fx + dy * c.fy;
+    if (along.abs() > c.len / 2 * (1 - CarDamage.tyreZone) && rng.next() < CarDamage.tyreChance) {
+      final side = dx * math.cos(c.ang) + dy * math.sin(c.ang);
+      if (c.hull.blowTyre(side) && b.owner.isPlayer && c.role == CarRole.getaway) toast('Tyre hit!', 1.1);
+    }
+  }
+
+  /// [c] is burnt out or smashed: it stops for good. Your car leaves you on foot; the
+  /// truck's crew bail out.
+  void _wrecked(Car c) {
+    c
+      ..vx = 0
+      ..vy = 0
+      ..av = 0
+      ..throttle = 0;
+    spark(c.x, c.y, color: SparkColors.car, n: 12);
+    sfx(Sfx.crash);
+    if (identical(c, gcar)) {
+      _crashGetaway(c);
+    } else if (identical(c, pcar)) {
+      _bailOut();
+    }
+  }
+
+  /// Your car is wrecked: out you get, wherever it is.
+  void _bailOut() {
+    if (!inCar) return;
+    final c = pcar, rx = math.cos(c.ang), ry = math.sin(c.ang);
+    inCar = false;
+    player
+      ..x = c.x - rx * (c.wid / 2 + 18)
+      ..y = c.y - ry * (c.wid / 2 + 18)
+      ..ang = c.ang;
+    toast('Your car is wrecked. Go after them on foot', 2.4);
+  }
+
+  /// Smoke off a smoking car, flame and black smoke off a burning one, a wisp off a wreck.
+  void _carSmoke(Car c) {
+    final stage = c.hull.stage;
+    final x = c.x + c.fx * c.len * 0.3, y = c.y + c.fy * c.len * 0.3; // the engine, at the front
+    if (stage == CarStage.smoking && rng.next() < 0.15) {
+      smoke.add(Smoke(x + rand(-6, 6), y + rand(-6, 6), 5, 1.2));
+    } else if (stage == CarStage.burning) {
+      if (rng.next() < 0.5) smoke.add(Smoke(x + rand(-10, 10), y + rand(-10, 10), 4, 0.45, fire: true));
+      if (rng.next() < 0.3) smoke.add(Smoke(x + rand(-8, 8), y + rand(-8, 8), 7, 1.6, dark: true));
+    } else if (stage == CarStage.wreck && rng.next() < 0.12) {
+      smoke.add(Smoke(c.x + rand(-12, 12), c.y + rand(-12, 12), 6, 1.8, dark: true));
     }
   }
 
@@ -1028,8 +1246,13 @@ class ChaseSim extends PlayerSim {
     final g = gcar, x0 = px, y0 = py;
     if (!g.crashed) {
       return [
-        ChaseTarget('Getaway truck', g.escaped ? null : _hyp(g.x - x0, g.y - y0) / pxm, g.x, g.y,
-            g.escaped ? 'got away' : 'control ${g.control.ceil()}%'),
+        ChaseTarget(
+          'Getaway truck',
+          g.escaped ? null : _hyp(g.x - x0, g.y - y0) / pxm,
+          g.x,
+          g.y,
+          g.escaped ? 'got away' : 'control ${g.control.ceil()}%',
+        ),
       ];
     }
     return [
@@ -1042,8 +1265,8 @@ class ChaseSim extends PlayerSim {
           runners[i].out
               ? 'arrested'
               : runners[i].escaped
-                  ? 'got away'
-                  : '',
+              ? 'got away'
+              : '',
         ),
     ];
   }
@@ -1060,8 +1283,8 @@ class ChaseSim extends PlayerSim {
       result: win
           ? MissionResult.win
           : downed
-              ? MissionResult.down
-              : MissionResult.escaped,
+          ? MissionResult.down
+          : MissionResult.escaped,
       time: time,
       takenAlive: caught,
       killed: killed,
@@ -1071,12 +1294,12 @@ class ChaseSim extends PlayerSim {
       title: downed
           ? 'You were taken down. $caught of $total caught'
           : caught == total
-              ? 'The whole crew is in custody'
-              : caught + killed == total
-                  ? 'Crew stopped: $caught in custody, $killed dead'
-                  : caught + killed > 0
-                      ? '${caught + killed} of $total robbers stopped'
-                      : 'They got away',
+          ? 'The whole crew is in custody'
+          : caught + killed == total
+          ? 'Crew stopped: $caught in custody, $killed dead'
+          : caught + killed > 0
+          ? '${caught + killed} of $total robbers stopped'
+          : 'They got away',
       rows: [
         ('Time', '${time.floor()}s'),
         ('Taken alive', '$caught / $total'),
@@ -1085,6 +1308,8 @@ class ChaseSim extends PlayerSim {
         ('Rams', '$rams'),
         ('Accuracy', '${MissionStats.accuracyOf(shots, hits)}%'),
         ('Top speed', '${(topSpeed * 3.6).round()} km/h'),
+        ('Bystander cars hit', '${bystanders.length}'),
+        if (faction != Faction.none) ('Crew', faction.label),
       ],
     );
   }

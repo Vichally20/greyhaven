@@ -164,7 +164,7 @@ void main() {
     test('crimFire scales spread and damage by difficulty', () {
       final sim = TestSim(difficulty: Difficulty.easy);
       final e = robber()..gun = CrimGun.rifle;
-      final b = sim.crimFire(e, 0);
+      final b = sim.crimFire(e, 0)!;
       expect(b.dmg, closeTo(8 * 0.6, 1e-12));
       expect(b.team, Team.robber);
       expect(sim.sounds, [Sfx.eshot]);

@@ -1,5 +1,6 @@
 import '../combat/weapons.dart';
 import '../core/follow_cam.dart';
+import '../core/geometry.dart';
 import '../core/v2.dart';
 import '../entities/character.dart';
 import '../world/map_data.dart';
@@ -30,11 +31,15 @@ abstract class IndoorSim extends PlayerSim {
   List<V2> findPath(double sx, double sy, double tx, double ty) =>
       nav.findPath(sx, sy, tx, ty, reach: reach, maxIter: maxIter);
 
-  /// Line of sight: walls and tall furniture block it.
-  bool sees(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, map.vision);
+  /// Line of sight: walls and tall furniture block it, and the player's cover while
+  /// they crouch behind it.
+  bool sees(V2 a, V2 b) => coverClear(a, b, map.vision);
 
-  /// A clear shot: anything solid blocks it.
-  bool shotClear(V2 a, V2 b) => clearLine(a.x, a.y, b.x, b.y, map.solids);
+  /// A clear shot: anything solid blocks it (the player's cover not while they lean out).
+  bool shotClear(V2 a, V2 b) => coverClear(a, b, map.solids);
+
+  @override
+  Iterable<Box> get coverBoxes => map.furniture.where((f) => f.cover);
 
   /// A walkable spot at least 30 px inside the building. Port of `bankFree`.
   bool free(double x, double y) =>

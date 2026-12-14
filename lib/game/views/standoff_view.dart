@@ -8,6 +8,7 @@ import '../../sim/entities/character.dart';
 import '../../sim/missions/standoff.dart';
 import '../grayhaven_game.dart';
 import 'actors.dart';
+import 'car_damage_art.dart';
 import 'scenery.dart';
 import 'standoff_art.dart';
 
@@ -18,6 +19,7 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
 
   final StandoffSim sim;
   final ActorPainter _a = ActorPainter();
+  final CarDamageArt _damage = CarDamageArt();
   late final ui.Image _bg;
   late final Rect _bgSrc;
   final List<Character> _sorted = [];
@@ -45,7 +47,8 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
       for (final p in sim.layout.parked)
         if (p.key == 'car_police')
           [
-            for (var i = 0; i < 2; i++) _light(Offset(p.x + (i == 1 ? 6 : -6) * (p.ang > 0 ? -1 : 1), p.y + (i == 1 ? -6 : 6) * 0.2), i),
+            for (var i = 0; i < 2; i++)
+              _light(Offset(p.x + (i == 1 ? 6 : -6) * (p.ang > 0 ? -1 : 1), p.y + (i == 1 ? -6 : 6) * 0.2), i),
           ],
     ];
   }
@@ -58,11 +61,10 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
         for (final on in const [false, true])
           Paint()
             ..blendMode = BlendMode.plus
-            ..shader = ui.Gradient.radial(
-              at,
-              on ? 46 : 18,
-              [col.withValues(alpha: on ? 0.75 : 0.35), col.withValues(alpha: 0)],
-            ),
+            ..shader = ui.Gradient.radial(at, on ? 46 : 18, [
+              col.withValues(alpha: on ? 0.75 : 0.35),
+              col.withValues(alpha: 0),
+            ]),
       ],
     );
   }
@@ -87,12 +89,37 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
       }
     }
 
+    // the parked cars' damage (their art is in the background)
+    for (final e in sim.parkedHulls.entries) {
+      final b = e.key, across = b.w > b.h;
+      _damage.draw(
+        canvas,
+        e.value,
+        b.x + b.w / 2,
+        b.y + b.h / 2,
+        across ? math.pi / 2 : 0,
+        across ? b.w : b.h,
+        across ? b.h : b.w,
+        sim.time,
+      );
+    }
+
     // traffic
     for (final car in sim.cars) {
-      final size = sim.layout.carSizes[car.key]!;
-      drawShadowedSprite(canvas, game.vehicles, car.key, car.x, car.y, car.dir > 0 ? math.pi / 2 : -math.pi / 2,
-          size.w * StandoffSim.carScale,
-          dx: 4.2, dy: 5.6, blur: 2.5);
+      final size = sim.layout.carSizes[car.key]!, ang = car.dir > 0 ? math.pi / 2 : -math.pi / 2;
+      drawShadowedSprite(
+        canvas,
+        game.vehicles,
+        car.key,
+        car.x,
+        car.y,
+        ang,
+        size.w * StandoffSim.carScale,
+        dx: 4.2,
+        dy: 5.6,
+        blur: 2.5,
+      );
+      _damage.draw(canvas, car.hull, car.x, car.y, ang, car.len, car.wid, sim.time);
     }
 
     // characters, sorted by y
@@ -103,7 +130,7 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
     for (final c in _sorted) {
       if (!c.dead) _a.shadow(canvas, c);
       final key = c.isPlayer ? playerFrame(c, f) : frameKey(c);
-      game.characters.draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.out && c.team == Team.cop ? 0.45 : 1);
+      game.atlasFor(c, sim.faction).draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.out && c.team == Team.cop ? 0.45 : 1);
     }
     for (final c in _sorted) {
       _a.hitRing(canvas, c);
@@ -125,6 +152,7 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
       _a.aimLine(canvas, p, f, spread: sim.gunSpread(p));
     }
     _a.shots(canvas, sim.bullets);
+    _damage.smoke(canvas, sim.smoke);
     _a.sparks(canvas, sim.fx);
     canvas.drawRect(const Rect.fromLTWH(0, 0, viewW, viewH), _vignette);
   }

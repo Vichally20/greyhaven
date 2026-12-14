@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 import '../../app/session.dart';
 import '../../app/theme.dart';
 import '../../sim/combat/weapons.dart';
+import '../../sim/combat/wounds.dart';
 import '../widgets/menu_kit.dart';
 
-/// Pick the firearm you carry and what you start holding; the taser and baton are always
-/// carried. Port of the web game's `#pLoadout` and `buildLoadoutCards`.
+/// Pick the firearm you carry, what you start holding and your armour; the taser and baton
+/// are always carried. Port of the web game's `#pLoadout` and `buildLoadoutCards`.
 class LoadoutPanel extends StatelessWidget {
   const LoadoutPanel({super.key, required this.session});
 
@@ -16,7 +17,7 @@ class LoadoutPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final short = isShort(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([session.firearm, session.weapon]),
+      listenable: Listenable.merge([session.firearm, session.weapon, session.armour]),
       builder: (context, _) {
         final gun = session.firearm.value;
         return Column(
@@ -60,6 +61,22 @@ class LoadoutPanel extends StatelessWidget {
                     ),
                   ),
               ],
+            ),
+            const SizedBox(height: 16),
+            _Section(
+              title: 'Armour',
+              trailing: Seg<Armour>(
+                label: 'Armour',
+                values: Armour.values,
+                selected: session.armour.value,
+                name: (a) => a.label,
+                onPick: session.setArmour,
+              ),
+            ),
+            Text(
+              '${session.armour.value.blurb} You also carry ${Wounds.bandages} bandages: hold BANDAGE (or V) for '
+              '${Wounds.bandageTime.round()} seconds, standing still, to clear a leg or arm wound and get some health back.',
+              style: const TextStyle(fontSize: 14, height: 1.4, color: MenuColors.soft),
             ),
             const SizedBox(height: 16),
             const _Section(title: 'Always carried'),

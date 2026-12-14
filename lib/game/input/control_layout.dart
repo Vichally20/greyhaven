@@ -9,10 +9,15 @@ enum ControlId {
   aim('Aim stick', 56, ControlMode.foot),
   shout('Shout', 34, ControlMode.foot),
   breath('Breath', 38, ControlMode.foot),
+  blind('Blind fire', 34, ControlMode.foot),
+  bandage('Bandage', 34, ControlMode.foot),
   weapon('Weapon', 24, ControlMode.both),
   enter('Car', 34, ControlMode.foot),
   brake('Brake', 46, ControlMode.car),
-  exit('Get out', 36, ControlMode.car);
+  exit('Get out', 36, ControlMode.car),
+
+  /// The walkie-talkie that opens the radio (phase 2 "Radio panel").
+  radio('Radio', 26, ControlMode.both);
 
   const ControlId(this.label, this.radius, this.mode);
 
@@ -58,10 +63,13 @@ class ControlLayout {
         ControlId.aim => (x: w - 96, y: h - 96),
         ControlId.shout => (x: 96, y: h - 238),
         ControlId.breath => (x: 188, y: h - 196),
+        ControlId.blind => (x: w - 206, y: h - 206),
+        ControlId.bandage => (x: 196, y: h - 300),
         ControlId.weapon => (x: w - 10 - 48 - 8 - 48 - 8 - weaponW / 2, y: 10 + weaponH / 2),
         ControlId.enter => (x: w - 74, y: h - 252),
         ControlId.brake => (x: w - 84, y: h - 84),
         ControlId.exit => (x: w - 196, y: h - 78),
+        ControlId.radio => (x: w / 2, y: h - 40),
       };
 
   /// Where [id] sits on a [w] x [h] screen.

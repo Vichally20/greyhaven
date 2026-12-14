@@ -44,6 +44,12 @@ class PlayerInput {
   /// Shout "Police! Drop it!" (G or the on-screen button).
   bool shout = false;
 
+  /// Fire blind over cover: the on-screen button or F, held.
+  bool blind = false;
+
+  /// Held: put on a bandage (the BANDAGE button or V).
+  bool bandage = false;
+
   void clearOneShots() {
     reload = false;
     selectWeapon = null;
@@ -85,7 +91,7 @@ bool steerPlayer(
   final mouse = !stick && input.mouseActive && !input.touchUsed;
   final steady = stick || (mouse && input.mouseDown);
   p.moving = math.sqrt(mx * mx + my * my) > 0.1;
-  p.sprinting = input.sprint && p.moving && !steady;
+  p.sprinting = input.sprint && p.moving && !steady && !p.legHit;
   if (p.sprinting) p.cool = math.max(p.cool, Handling.raiseTime);
   p.steadyT = steady ? math.min(Handling.steadyTime, p.steadyT + dt) : 0;
   final k = steady
@@ -93,8 +99,9 @@ bool steerPlayer(
       : p.sprinting
           ? Handling.sprintSpeed
           : 1.0;
-  p.x += mx * speed * k * dt;
-  p.y += my * speed * k * dt;
+  // wounds and armour slow you
+  p.x += mx * speed * k * p.pace * dt;
+  p.y += my * speed * k * p.pace * dt;
   collide(p);
   var aiming = false, firing = false;
   if (stick) {

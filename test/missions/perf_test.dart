@@ -25,7 +25,12 @@ Map<String, dynamic> map(String name) =>
     jsonDecode(File('assets/maps/$name.json').readAsStringSync()) as Map<String, dynamic>;
 
 /// Steps [step] for [seconds] of game time (or until [done]), timing each step in ms.
-List<double> timeSteps(void Function(double dt) step, {double seconds = 90, bool Function()? done, void Function()? before}) {
+List<double> timeSteps(
+  void Function(double dt) step, {
+  double seconds = 90,
+  bool Function()? done,
+  void Function()? before,
+}) {
   final ms = <double>[];
   final sw = Stopwatch();
   for (var i = 0; i < (seconds * 60).round(); i++) {
@@ -46,8 +51,10 @@ void check(String name, List<double> ms) {
   final mean = s.reduce((a, b) => a + b) / s.length;
   final p99 = s[(s.length * 0.99).floor().clamp(0, s.length - 1)];
   // ignore: avoid_print
-  print('$name: ${s.length} steps, mean ${mean.toStringAsFixed(3)} ms, '
-      'p99 ${p99.toStringAsFixed(3)} ms, max ${s.last.toStringAsFixed(3)} ms');
+  print(
+    '$name: ${s.length} steps, mean ${mean.toStringAsFixed(3)} ms, '
+    'p99 ${p99.toStringAsFixed(3)} ms, max ${s.last.toStringAsFixed(3)} ms',
+  );
   expect(mean, lessThan(meanBudgetMs), reason: '$name mean step');
   expect(p99, lessThan(p99BudgetMs), reason: '$name 99th percentile step');
 }
@@ -76,9 +83,19 @@ void main() {
   });
 
   test('car chase steps fast enough (the menu demo drives the city)', () {
+    // 22 s of the menu demo as the game runs it: when one demo ends (the truck crashes
+    // and the crew bails) a new one starts, and that start is timed too. Since phase 2's
+    // destructible cars a demo can end in 14 s, too few steps for a steady 99th percentile.
+    final json = map('chase');
     measure('chase', () {
-      final sim = ChaseSim.fromJson(map('chase'), seed: 4, demo: true);
-      return (step: sim.step, done: () => sim.demoDone, bot: null, seconds: 90);
+      var seed = 4;
+      var sim = ChaseSim.fromJson(json, seed: seed, demo: true);
+      void step(double dt) {
+        if (sim.demoDone) sim = ChaseSim.fromJson(json, seed: ++seed, demo: true);
+        sim.step(dt);
+      }
+
+      return (step: step, done: () => false, bot: null, seconds: 22);
     });
   });
 

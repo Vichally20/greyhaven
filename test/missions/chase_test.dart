@@ -167,7 +167,7 @@ void main() {
     expect(r.result, MissionResult.escaped);
     expect(r.eyebrow, 'CHASE OVER');
     expect(r.title, 'They got away');
-    expect(r.rows.map((e) => e.$1), ['Time', 'Taken alive', 'Killed', 'Got away', 'Rams', 'Accuracy', 'Top speed']);
+    expect(r.rows.map((e) => e.$1), ['Time', 'Taken alive', 'Killed', 'Got away', 'Rams', 'Accuracy', 'Top speed', 'Bystander cars hit']);
     expect(r.rows[3].$2, '3');
     expect(r.rows[4].$2, '0');
   });

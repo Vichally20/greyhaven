@@ -1,6 +1,10 @@
 import '../core/geometry.dart';
 import '../core/v2.dart';
 
+/// What an obstacle is made of (phase 2 "Cover"): battle-rifle and sniper rounds go
+/// through wood; concrete, stone and steel stop everything.
+enum Matter { wood, concrete }
+
 /// A piece of furniture: blocks movement and shots; [tall] pieces also block sight.
 class Furniture extends Box {
   const Furniture(super.x, super.y, super.w, super.h, this.type, this.tall);
@@ -8,7 +12,23 @@ class Furniture extends Box {
   /// What it is (desk, counter, pillar...), for drawing.
   final String type;
   final bool tall;
+
+  /// Furniture types made of wood (or softer). Everything else, and every wall, stops
+  /// all rounds.
+  static const woodTypes = {
+    'desk', 'counter', 'bench', 'cart', 'monitors', 'plant', 'sofa', 'table', 'bed', 'cabinet', 'crate', 'boxes',
+  };
+
+  /// Types you cannot take cover behind: the docks' water and the standoff's building.
+  static const noCover = {'water', 'building'};
+
+  Matter get matter => woodTypes.contains(type) ? Matter.wood : Matter.concrete;
+  bool get cover => !noCover.contains(type);
 }
+
+/// What [b] is made of: furniture by its type; walls, doors, containers and cars stop
+/// everything.
+Matter matterOf(Box b) => b is Furniture ? b.matter : Matter.concrete;
 
 /// An indoor map exported from the web game by tools/export_maps (assets/maps/*.json).
 /// The sim gets the decoded JSON from the game layer, so it never touches Flutter assets.
