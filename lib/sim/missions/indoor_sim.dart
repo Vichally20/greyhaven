@@ -11,15 +11,9 @@ import 'player_sim.dart';
 /// Base for missions on a fixed indoor map (bank, raid floors, docks):
 /// the map, its nav grid, sight and shot checks and the follow camera.
 abstract class IndoorSim extends PlayerSim {
-  IndoorSim(
-    this.map, {
-    super.difficulty,
-    super.firearm,
-    super.seed,
-    this.reach = 8,
-    this.maxIter = 8000,
-  })  : nav = NavGrid.build(map.width, map.height, map.solids),
-        cam = FollowCam(0, 0);
+  IndoorSim(this.map, {super.difficulty, super.firearm, super.seed, this.reach = 8, this.maxIter = 8000})
+    : nav = NavGrid.build(map.width, map.height, map.solids),
+      cam = FollowCam(0, 0);
 
   final MapData map;
   final NavGrid nav;
@@ -42,8 +36,7 @@ abstract class IndoorSim extends PlayerSim {
   Iterable<Box> get coverBoxes => map.furniture.where((f) => f.cover);
 
   /// A walkable spot at least 30 px inside the building. Port of `bankFree`.
-  bool free(double x, double y) =>
-      x > 30 && y > 30 && x < map.width - 30 && y < map.height - 30 && nav.freeAt(x, y);
+  bool free(double x, double y) => x > 30 && y > 30 && x < map.width - 30 && y < map.height - 30 && nav.freeAt(x, y);
 
   /// Pushes [ch] out of solids and keeps it inside the world. Port of `bankCollide`.
   void collide(Character ch) => collideBoxes(ch, map.solids, 24, 24, map.width - 24, map.worldHeight - 20);
@@ -58,15 +51,15 @@ abstract class IndoorSim extends PlayerSim {
 
   /// Camera follow with the bank's limits.
   void followCamera(double dt) => cam.follow(
-        player.x,
-        player.y,
-        player.ang,
-        aimLead(110),
-        dt,
-        minX: -40,
-        maxX: map.width + 40 - viewW,
-        minY: -40,
-        maxY: map.worldHeight - viewH,
-        zoomTo: scopeZoom,
-      );
+    player.x,
+    player.y,
+    player.ang,
+    aimLead(110),
+    dt,
+    minX: -40,
+    maxX: map.width + 40 - viewW,
+    minY: -40,
+    maxY: map.worldHeight - viewH,
+    zoomTo: scopeZoom,
+  );
 }

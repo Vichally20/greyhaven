@@ -130,9 +130,13 @@ class StandoffView extends Component with HasGameReference<GrayhavenGame> {
     for (final c in _sorted) {
       if (!c.dead) _a.shadow(canvas, c);
       final key = c.isPlayer ? playerFrame(c, f) : frameKey(c);
-      game.atlasFor(c, sim.faction).draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.out && c.team == Team.cop ? 0.45 : 1);
+      game
+          .atlasFor(c, sim.faction)
+          .draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.out && c.team == Team.cop ? 0.45 : 1);
     }
     for (final c in _sorted) {
+      _a.leaderCap(canvas, c);
+      _a.bark(canvas, c);
       _a.hitRing(canvas, c);
       _a.stun(canvas, c, sim.time);
       if (c.dead) {

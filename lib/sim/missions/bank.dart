@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../ai/crew_robber.dart';
+import '../ai/fireteam.dart';
+import '../ai/smarts.dart';
 import '../combat/faction.dart';
 import '../combat/radio.dart';
 import '../combat/weapons.dart';
@@ -17,13 +19,14 @@ import 'crew_sim.dart';
 /// Seconds the vault crew needs to crack the vault.
 const double vaultTime = 180;
 
-enum HostageState { kneel, flee, safe, dead }
+/// [held]: grabbed by a robber as a shield (phase 3 "Smarter criminals").
+enum HostageState { kneel, held, flee, safe, dead }
 
 /// A bank customer held on the floor. Kneels until the player reaches them, then walks
 /// out of the front door. Port of the web game's hostage objects and `hostageAI`.
 class Hostage extends Character {
   Hostage(String type, double x, double y, {required double ang, required super.anim})
-      : super(type, Team.hostage, x, y, 1) {
+    : super(type, Team.hostage, x, y, 1) {
     this.ang = ang;
   }
 
@@ -35,6 +38,8 @@ class Hostage extends Character {
     switch (state) {
       case HostageState.kneel:
         moving = false;
+      case HostageState.held:
+        break; // their captor moves them
       case HostageState.flee:
         final exit = w.exit;
         path ??= [...w.findPath(x, y, exit.x, w.map.height - 40), V2(exit.x, w.map.height + 50)];
@@ -88,8 +93,7 @@ class BankSim extends CrewSim {
     Difficulty difficulty = Difficulty.mid,
     Firearm firearm = Firearm.pistol,
     int? seed,
-  }) =>
-      BankSim(MapData.fromJson(bankJson), difficulty: difficulty, firearm: firearm, seed: seed);
+  }) => BankSim(MapData.fromJson(bankJson), difficulty: difficulty, firearm: firearm, seed: seed);
 
   final List<Hostage> hostages = [];
 
@@ -112,7 +116,7 @@ class BankSim extends CrewSim {
 
   V2 get exit => map.exit ?? V2(1000, 1206);
 
-  int get freed => hostages.where((h) => h.state != HostageState.kneel && !h.dead).length;
+  int get freed => hostages.where((h) => h.state == HostageState.flee || h.state == HostageState.safe).length;
   bool get vaultSecured => robbers.where((r) => r.vault).every((r) => r.out);
 
   @override
@@ -126,6 +130,7 @@ class BankSim extends CrewSim {
     _alarmPending = -1;
     toast(text, 2.2);
     radioIn('Dispatch', Phrase.status, "The alarm's ringing inside.");
+    if (smart) _startCall();
     for (final r in robbers) {
       if (!r.out && !r.surrendered && !r.vault && !r.alert) {
         r
@@ -149,6 +154,110 @@ class BankSim extends CrewSim {
 
   /// Seconds until a slowed alarm goes off, or -1.
   double _alarmPending = -1;
+
+  // ------------------------------------------------------------------ smarter criminals
+
+  @override
+  Character? hostageNear(TeamMember e) {
+    Hostage? best;
+    var bd = Smarts.grabReach;
+    for (final h in hostages) {
+      if (h.state != HostageState.kneel || h.dead) continue;
+      final d = h.distTo(e);
+      if (d < bd && !robbers.any((r) => r.hostage == h)) {
+        bd = d;
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  @override
+  void onGrab(TeamMember e, Character h) {
+    (h as Hostage)
+      ..state = HostageState.held
+      ..path = null;
+    toast('A robber grabbed a hostage! Shout, or hit them clear of the hostage', 2.2);
+    sfx(Sfx.ping);
+  }
+
+  @override
+  void onLetGo(TeamMember e, Character h) {
+    final g = h as Hostage;
+    if (g.dead) return;
+    g
+      ..state = HostageState.flee
+      ..moving = false
+      ..path = null;
+    toast('The hostage broke free and is running for the door', 1.6);
+  }
+
+  /// The robber on the phone calling for backup, and seconds left on the call.
+  CrewRobber? caller;
+  double callT = 0;
+
+  /// Robbers who came in answer to the call.
+  int backupIn = 0;
+
+  /// Once the alarm rings, a robber away from you gets on the phone; unless you down or
+  /// cuff them within [Smarts.callTime], two more come in through the front door.
+  void _startCall() {
+    CrewRobber? who;
+    var far = -1.0;
+    for (final r in robbers) {
+      if (r.out || r.surrendered || r.vault) continue;
+      final d = r.distTo(player);
+      if (d > far) {
+        far = d;
+        who = r;
+      }
+    }
+    if (who == null) return;
+    caller = who
+      ..calling = true
+      ..say('Get over here, now!');
+    callT = Smarts.callTime;
+    radioIn(
+      'Dispatch',
+      Phrase.status,
+      'One of them is on the phone for backup. Stop them within ${Smarts.callTime.round()} s.',
+    );
+  }
+
+  void _stepCall(double dt) {
+    final c = caller;
+    if (c == null) return;
+    if (c.out || c.surrendered || c.dead) {
+      c.calling = false;
+      caller = null;
+      radioIn('Dispatch', Phrase.status, 'Their call was cut off. No backup coming.');
+      return;
+    }
+    callT -= dt;
+    if (callT > 0) return;
+    c.calling = false;
+    caller = null;
+    final door = exit, fresh = <CrewRobber>[];
+    for (var k = 0; k < Smarts.backupCount; k++) {
+      fresh.add(
+        CrewRobber(door.x - 30 + k * 60.0, door.y - 40, RobberMode.combat, -math.pi / 2, seed: rng.next() * 6)
+          ..alert = true
+          ..lastKnown = V2(player.x, player.y),
+      );
+    }
+    addRobbers(fresh);
+    backupIn += fresh.length;
+    if (teamsOn) {
+      var lead = fresh.first;
+      for (final r in fresh) {
+        if (teamRank(r) > teamRank(lead)) lead = r;
+      }
+      teams.add(Fireteam([...fresh], lead, 0));
+    }
+    toast('Their backup is here: ${fresh.length} more came in the front door!', 2.2);
+    radioIn('Dispatch', Phrase.status, '${fresh.length} more armed suspects went in the front door.');
+    sfx(Sfx.alarm);
+  }
 
   // ------------------------------------------------------------------ radio
 
@@ -192,9 +301,13 @@ class BankSim extends CrewSim {
     time += dt;
     stepPlayer(dt);
     if (!player.out) _freeHostages();
-    for (final r in robbers) {
+    stepTeams(dt);
+    for (final r in [...robbers]) {
+      tryGrab(r, dt);
+      if (shieldStep(r, dt)) continue;
       r.think(this, dt);
     }
+    _stepCall(dt);
     for (final h in hostages) {
       h.think(this, dt);
     }

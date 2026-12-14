@@ -8,9 +8,7 @@ import 'weapons.dart';
 /// Phase 1 of the Future features plan ("Ammo and reloads"); the web game has unlimited
 /// rounds. Spares are counted in rounds, so a reload with rounds left loses none of them.
 class Ammo {
-  Ammo(this.gun)
-      : mag = gun.mag,
-        reserve = gun.mag * spareMags;
+  Ammo(this.gun) : mag = gun.mag, reserve = gun.mag * spareMags;
 
   /// Spare magazines carried at the start, and the most you can carry.
   static const int spareMags = 3;

@@ -7,28 +7,19 @@ import '../entities/character.dart';
 import '../events.dart';
 import '../missions/crew_sim.dart';
 import '../world/movement.dart';
+import 'fireteam.dart';
 
 /// What a crew robber is doing when not repositioning.
 enum RobberMode { guard, drill, patrol, combat }
 
-/// A Hard-mode move in progress.
-class Tactic {
-  Tactic(this.kind, this.t);
-
-  final TacticMode kind;
-
-  /// Seconds before giving up on reaching the spot.
-  double t;
-}
-
 /// An armed robber inside a building: guards, patrols or works the vault until they see
 /// you, then fights with bursts, strafes, hunts your last known position, and on Hard
 /// flanks or falls back as a team. Port of the web game's `bankRobberAI`.
-class CrewRobber extends Character {
+class CrewRobber extends Character with TeamMember {
   CrewRobber(double x, double y, this.mode, this.look, {required this.seed, this.waypoints = const []})
-      : home = V2(x, y),
-        baseLook = look,
-        super('robber', Team.robber, x, y, 3) {
+    : home = V2(x, y),
+      baseLook = look,
+      super('robber', Team.robber, x, y, 3) {
     ang = look;
   }
 
@@ -57,8 +48,9 @@ class CrewRobber extends Character {
 
   int shots = 3;
   double shotT = 0, aimT = 0.5, strafeT = 0, strafeA = 0, repathT = 0, searchT = 0;
-  V2? lastKnown;
-  Tactic? tactic;
+
+  /// On the phone calling for backup (bank, once the alarm goes off).
+  bool calling = false;
 
   /// One step of thinking and moving.
   void think(CrewSim w, double dt) {
@@ -121,9 +113,33 @@ class CrewRobber extends Character {
       return;
     }
 
-    // Hard: wounded robbers fall back while a friend covers; others work around your side
+    // Hard: wounded robbers fall back while a friend covers; others work around your side.
+    // With teams: the leader's orders (bound, flank, retreat, suppress).
     final t = tactic;
-    if (w.coord && mode == RobberMode.combat && t != null) {
+    if (t != null && t.kind == TacticMode.suppress && mode == RobberMode.combat) {
+      if (see) {
+        tactic = null; // there you are: back to aimed fire
+      } else {
+        // hidden behind cover: fire at it to keep your head down
+        t.t -= dt;
+        final at = t.at!;
+        moving = false;
+        aiming = true;
+        ang = look = angTo(x, y, at.x, at.y);
+        shotT -= dt;
+        if (shotT <= 0 && shots > 0) {
+          w.crimFire(this, ang, 0.08);
+          shots--;
+          shotT = gun!.cycle * 1.2;
+        }
+        if (shots <= 0) {
+          shots = w.crimBurst(this);
+          shotT = 0.5;
+        }
+        if (t.t <= 0) tactic = null;
+        return;
+      }
+    } else if ((w.coord || w.teamsOn) && mode == RobberMode.combat && t != null) {
       t.t -= dt;
       if (see && w.shotClear(this, p)) {
         aiming = true;
@@ -141,7 +157,8 @@ class CrewRobber extends Character {
       } else {
         aiming = false;
       }
-      if (followPath(this, t.kind == TacticMode.fallback ? 130 : 125, dt, w.collide) || t.t <= 0) {
+      final fast = t.kind == TacticMode.fallback || t.kind == TacticMode.retreat;
+      if (followPath(this, fast ? 130 : 125, dt, w.collide) || t.t <= 0) {
         tactic = null;
         aimT = 0.25;
       }
@@ -234,7 +251,7 @@ class CrewRobber extends Character {
           aimT = w.crimPause(this);
           strafeT = 0.45;
           strafeA = ang + (w.rng.next() < 0.5 ? 1.57 : -1.57);
-          if (w.coord) _planTactic(w);
+          if (w.coord && !w.teamsOn) _planTactic(w);
         }
       }
     } else {
@@ -273,9 +290,7 @@ class CrewRobber extends Character {
     final p = w.player;
     // The web game filters mates with `!o.stun`: a robber whose stun has run down below
     // zero never counts again. Kept for parity.
-    final mates = w.robbers
-        .where((o) => o != this && o.alert && !o.out && !o.surrendered && o.stun == 0)
-        .toList();
+    final mates = w.robbers.where((o) => o != this && o.alert && !o.out && !o.surrendered && o.stun == 0).toList();
     bool seesFrom(double sx, double sy, Character t) => w.sees(V2(sx, sy), t);
     V2? spot;
     TacticMode? kind;

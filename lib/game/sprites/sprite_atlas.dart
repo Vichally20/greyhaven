@@ -42,8 +42,16 @@ class SpriteAtlas {
   /// [width] is the untrimmed frame's width in world units, like the web game's
   /// `drawSprite(key, x, y, ang, scale)` where width = 80 * scale for characters.
   /// [paint], when given, draws the frame with it (used for baked drop shadows).
-  void draw(Canvas canvas, String key, double x, double y, double ang, double width,
-      {double opacity = 1, Paint? paint}) {
+  void draw(
+    Canvas canvas,
+    String key,
+    double x,
+    double y,
+    double ang,
+    double width, {
+    double opacity = 1,
+    Paint? paint,
+  }) {
     final f = frames[key];
     if (f == null) return;
     final k = width / f.sw;

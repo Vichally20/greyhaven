@@ -54,8 +54,17 @@ ui.Image bakeStandoff(StandoffLayout layout, SpriteAtlas vehicles, double k) {
   for (var x = 120.0; x <= 280; x += 20) {
     g.drawLine(Offset(x, 40), Offset(x, 70), line);
   }
-  drawCentredText(g, 'GRAYHAVEN SAVINGS', 640, 62, 54, FontWeight.w800, const Color(0xBF282826),
-      maxWidth: 470, middle: true);
+  drawCentredText(
+    g,
+    'GRAYHAVEN SAVINGS',
+    640,
+    62,
+    54,
+    FontWeight.w800,
+    const Color(0xBF282826),
+    maxWidth: 470,
+    middle: true,
+  );
 
   // pavements
   rect(0, 120, w, top - 120, 0xFF85827A);

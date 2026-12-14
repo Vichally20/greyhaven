@@ -75,6 +75,14 @@ class Walker {
   }
 }
 
+extension on V2 {
+  /// This point pushed [by] px further along the line from [from]: rounds carry on past it.
+  V2 extended(V2 from, double by) {
+    final d = math.max(0.001, from.distTo(this));
+    return V2(x + (x - from.x) / d * by, y + (y - from.y) / d * by);
+  }
+}
+
 /// Distance from (px, py) to the segment a-b.
 double segDist(double px, double py, V2 a, V2 b) {
   final vx = b.x - a.x, vy = b.y - a.y, l2 = vx * vx + vy * vy;
@@ -103,6 +111,10 @@ class SwatBot {
       return false;
     }
     if (p.weapon != Weapon.gun) sim.input.selectWeapon = Weapon.gun;
+    // a freed hostage frozen with fear: shout to get them moving
+    if (sim.shoutCool <= 0 && f.civs.any((c) => c.state == CivState.frozen && c.distTo(p) < 300 && sim.sees(p, c))) {
+      sim.input.shout = true;
+    }
     // shoot
     Suspect? tgt;
     var td = 520.0;
@@ -115,12 +127,28 @@ class SwatBot {
       }
     }
     if (tgt != null) {
-      final blocked = [
-        ...f.civs.where((c) => c.state == CivState.kneel || c.state == CivState.flee),
-        ...sim.activeSquad,
-      ].any((c) => c.distTo(p) < td && segDist(c.x, c.y, p, tgt!) < 22);
+      // a running civilian gets a wider berth: they may step into the line
+      final blocked = [...f.civs.where((c) => c.state != CivState.safe && !c.dead), ...sim.activeSquad].any((c) {
+        // a running civilian gets a wide berth; a kneeling one far past the target a little
+        // more than one close by, for the spread of a missed round
+        final run = c is RaidCiv && (c.state == CivState.flee || c.state == CivState.panic);
+        final far = c.distTo(p) > td + 160;
+        return c.distTo(p) < td + 900 &&
+            segDist(c.x, c.y, p, tgt!.extended(p, far ? 900 : 160)) <
+                (run
+                    ? 44
+                    : far
+                    ? 34
+                    : 22);
+      });
       if (!blocked) {
         aimAt(sim, tgt.x, tgt.y);
+        return false;
+      }
+      if (tgt.hostage != null) {
+        // a hostage in front of them: shout so they let go, and hold fire meanwhile
+        aimAt(sim, tgt.x, tgt.y, fire: false);
+        sim.input.shout = true;
         return false;
       }
     }

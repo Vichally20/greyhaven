@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flame/components.dart';
 import 'package:flutter/painting.dart';
 
+import '../../sim/ai/smarts.dart';
+import '../../sim/combat/suppression.dart';
 import '../../sim/combat/weapons.dart';
 import '../../sim/core/angles.dart';
 import '../../sim/entities/character.dart';
@@ -96,14 +98,25 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
     if (_labels.length > 80) _labels.clear(); // bleed-out countdowns change every second
     return _labels.putIfAbsent('$text|${color.toARGB32()}|$size', () {
       return TextPainter(
-        text: TextSpan(text: text, style: TextStyle(color: color, fontSize: size, fontWeight: weight)),
+        text: TextSpan(
+          text: text,
+          style: TextStyle(color: color, fontSize: size, fontWeight: weight),
+        ),
         textDirection: TextDirection.ltr,
       )..layout();
     });
   }
 
   /// Text centred on x with its baseline at y, like canvas `fillText`.
-  void _text(Canvas canvas, String s, double x, double y, Color c, {double size = 11, FontWeight weight = FontWeight.w700}) {
+  void _text(
+    Canvas canvas,
+    String s,
+    double x,
+    double y,
+    Color c, {
+    double size = 11,
+    FontWeight weight = FontWeight.w700,
+  }) {
     final tp = _label(s, c, size: size, weight: weight);
     tp.paint(canvas, Offset(x - tp.width / 2, y - tp.computeDistanceToActualBaseline(TextBaseline.alphabetic)));
   }
@@ -154,14 +167,45 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
         canvas.drawRect(Rect.fromLTWH(d.x, d.y + 3, d.w, d.h - 6), _fill);
         _fill.color = const Color(0xFFC9A227);
         canvas.drawCircle(Offset(d.x + d.w - 10, d.y + d.h / 2), 3, _fill);
+        if (d.barred) {
+          // furniture shoved against it from inside: dark planks across, one per kick left
+          _stroke
+            ..color = const Color(0xFF3B2A1C)
+            ..strokeWidth = 4;
+          for (var k = 0; k < d.bars; k++) {
+            final x = d.x + 8 + k * (d.w - 16) / 2;
+            canvas.drawLine(Offset(x - 6, d.y + 1), Offset(x + 6, d.y + d.h - 1), _stroke);
+          }
+        }
       }
+    }
+
+    // tripwires: a glint of wire between two pins, seen once you are close (or told)
+    for (final w in f.wires) {
+      if (w.tripped) continue;
+      final near = segDist(p.x, p.y, w.a.x, w.a.y, w.b.x, w.b.y) < Smarts.wireSee;
+      if (!w.seen && !near) continue;
+      _stroke
+        ..color = w.seen ? const Color(0xE6F0C060) : const Color(0x99D8D4C8)
+        ..strokeWidth = 1.4;
+      canvas.drawLine(Offset(w.a.x, w.a.y), Offset(w.b.x, w.b.y), _stroke);
+      _fill.color = const Color(0xFF6E6A5E);
+      canvas
+        ..drawCircle(Offset(w.a.x, w.a.y), 2.5, _fill)
+        ..drawCircle(Offset(w.b.x, w.b.y), 2.5, _fill);
     }
 
     // suspects' sight cones while unaware (220 px, 120 degrees)
     _fill.color = const Color(0x1AFFD678);
     for (final e in f.people) {
       if (!e.live || e.alert || e.stun > 0 || e.gone) continue;
-      canvas.drawArc(Rect.fromCircle(center: Offset(e.x, e.y), radius: 220), e.look - math.pi / 2 - 1.05, 2.1, true, _fill);
+      canvas.drawArc(
+        Rect.fromCircle(center: Offset(e.x, e.y), radius: 220),
+        e.look - math.pi / 2 - 1.05,
+        2.1,
+        true,
+        _fill,
+      );
     }
 
     // stack markers during a breach
@@ -197,11 +241,18 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
       } else if (c.dead) {
         key = c.deadKey;
       } else if (c is RaidCiv) {
-        key = c.state == CivState.kneel
+        key = c.state == CivState.kneel || c.state == CivState.frozen
             ? '${c.type}/${(c.anim * 1.2).floor() % 2 == 1 ? 'up_2' : 'up'}'
             : c.moving
-                ? '${c.type}/walk_${1 + (c.anim * 14).floor() % 8}'
-                : '${c.type}/idle_1';
+            ? '${c.type}/walk_${1 + (c.anim * 14).floor() % 8}'
+            : '${c.type}/idle_1';
+      } else if (c is Suspect && c.disguised) {
+        // an accomplice still dressed as a hostage
+        key = c.surrendered || c.cuffed
+            ? '${c.type}/up'
+            : c.moving
+            ? '${c.type}/walk_${1 + (c.anim * 14).floor() % 8}'
+            : '${c.type}/idle_1';
       } else if (c.surrendered) {
         key = '${c.type}/surrender';
       } else {
@@ -212,6 +263,8 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
     }
 
     for (final c in _sorted) {
+      _a.leaderCap(canvas, c);
+      _a.bark(canvas, c);
       _a.hitRing(canvas, c);
       if (c is Suspect) {
         _a.stun(canvas, c, sim.time);
@@ -221,13 +274,20 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
           _a.bodyTag(canvas, c, 'CUFFED', const Color(0xFF5FD39A));
         } else if (c.surrendered) {
           _a.bodyTag(canvas, c, 'GAVE UP', const Color(0xFFF0A050));
-        } else {
+        } else if (!sim.hidden(c)) {
           _a.intent(canvas, c);
         }
-        if (c.live) {
+        if (c.live && c.disguised) _a.heldGun(canvas, c);
+        if (c.live && !sim.hidden(c)) {
           if (c.alert && c.seeT > 0) _a.headMark(canvas, c, '!', const Color(0xFFFF7A6B));
           if (c.boss) {
-            _text(canvas, c.dutch ? (c.fleeing ? 'KOVAČ, RUNNING!' : 'KOVAČ') : 'VALDEZ', c.x, c.y - 42, const Color(0xFFFF7A6B));
+            _text(
+              canvas,
+              c.dutch ? (c.fleeing ? 'KOVAČ, RUNNING!' : 'KOVAČ') : 'VALDEZ',
+              c.x,
+              c.y - 42,
+              const Color(0xFFFF7A6B),
+            );
           }
         }
       } else if (c is SquadMate) {
@@ -237,8 +297,8 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
           c.dead
               ? '$name KIA'
               : c.downed
-                  ? '$name DOWN ${c.bleed.ceil()}s'
-                  : name,
+              ? '$name DOWN ${c.bleed.ceil()}s'
+              : name,
           c.x,
           c.y - 30,
           c.downed ? const Color(0xFFFF7A6B) : const Color(0xFF8FD3FF),
@@ -247,8 +307,16 @@ class RaidView extends Component with HasGameReference<GrayhavenGame> {
           _stroke
             ..color = const Color(0xFF5FD39A)
             ..strokeWidth = 3;
-          canvas.drawArc(Rect.fromCircle(center: Offset(c.x, c.y), radius: 22), -math.pi / 2, math.pi * 2 * c.reviveT / 1.6, false, _stroke);
+          canvas.drawArc(
+            Rect.fromCircle(center: Offset(c.x, c.y), radius: 22),
+            -math.pi / 2,
+            math.pi * 2 * c.reviveT / 1.6,
+            false,
+            _stroke,
+          );
         }
+      } else if (c is RaidCiv && c.state == CivState.armed) {
+        _a.heldGun(canvas, c);
       } else if (c is RaidCiv && c.state == CivState.kneel) {
         _stroke
           ..color = const Color(0xCC5FD39A)

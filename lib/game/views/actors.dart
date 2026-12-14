@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/painting.dart';
 
+import '../../sim/ai/fireteam.dart';
 import '../../sim/combat/suppression.dart';
 import '../../sim/combat/weapons.dart';
 import '../../sim/core/angles.dart';
@@ -128,6 +129,60 @@ class ActorPainter {
       ..drawPath(_pinned, _chevron);
   }
 
+  final Paint _cap = Paint()..color = const Color(0xFFC8322A);
+  final Paint _capEdge = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5
+    ..color = const Color(0xFF3A0C0A);
+
+  /// A team leader's red cap: a crown over the head and a brim toward where they face.
+  void leaderCap(Canvas canvas, Character c) {
+    if (c is! TeamMember || !c.leads || c.dead || c.out || c.surrendered) return;
+    final bx = c.x + dirX(c.ang) * 7, by = c.y + dirY(c.ang) * 7;
+    canvas
+      ..drawCircle(Offset(bx, by), 4.5, _cap)
+      ..drawCircle(Offset(bx, by), 4.5, _capEdge)
+      ..drawCircle(Offset(c.x, c.y), 7.5, _cap)
+      ..drawCircle(Offset(c.x, c.y), 7.5, _capEdge);
+  }
+
+  /// The order a team member is shouting, in a small dark bubble over the head.
+  void bark(Canvas canvas, Character c) {
+    if (c is! TeamMember || c.barkT <= 0 || c.dead || c.out) return;
+    final text = c.bark;
+    if (text == null) return;
+    final tp = _label(text, const Color(0xFFF1EFE6), 12, FontWeight.w800);
+    final w = tp.width + 12, h = tp.height + 6, a = math.min(1.0, c.barkT / 0.3);
+    final top = c.y - 50 - h;
+    _fill.color = const Color(0xE60E100C).withValues(alpha: 0.9 * a);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(c.x - w / 2, top, w, h), const Radius.circular(6)), _fill);
+    canvas.drawPath(
+      _barkTail
+        ..reset()
+        ..moveTo(c.x - 5, top + h)
+        ..lineTo(c.x + 5, top + h)
+        ..lineTo(c.x, top + h + 6)
+        ..close(),
+      _fill,
+    );
+    tp.paint(canvas, Offset(c.x - tp.width / 2, top + 3));
+  }
+
+  final Path _barkTail = Path();
+
+  final Paint _gun = Paint()
+    ..color = const Color(0xFF1C1D1F)
+    ..strokeWidth = 4
+    ..strokeCap = StrokeCap.round;
+
+  /// A pistol held out in front by someone whose sprite has no gun (an armed civilian).
+  void heldGun(Canvas canvas, Character c) {
+    final a = c.ang,
+        x0 = c.x + dirX(a) * 10 + dirX(a + math.pi / 2) * 5,
+        y0 = c.y + dirY(a) * 10 + dirY(a + math.pi / 2) * 5;
+    canvas.drawLine(Offset(x0, y0), Offset(x0 + dirX(a) * 13, y0 + dirY(a) * 13), _gun);
+  }
+
   /// A mark over a head: "!" (spotted you) or "?" (wavering).
   void headMark(Canvas canvas, Character c, String text, Color color) {
     final tp = _label(text, color, text == '!' ? 20 : 16, FontWeight.w800);
@@ -176,8 +231,8 @@ class ActorPainter {
       ..color = !gun
           ? const Color(0x738FD3FF)
           : scope
-              ? const Color(0x8CFF4A3A)
-              : const Color(0x40F1EFE6)
+          ? const Color(0x8CFF4A3A)
+          : const Color(0x40F1EFE6)
       ..strokeWidth = scope ? 1.4 : 2;
     final dx = dirX(ang), dy = dirY(ang);
     if (scope) {
@@ -225,8 +280,8 @@ class ActorPainter {
         final tl = b.gun == Firearm.sniper
             ? 60.0
             : b.gun == Firearm.battle
-                ? 22.0
-                : 16.0;
+            ? 22.0
+            : 16.0;
         _stroke
           ..color = b.team == Team.cop ? const Color(0xFFFFF2B0) : const Color(0xFFFFB27A)
           ..strokeWidth = b.gun == Firearm.sniper ? 3 : 2.2;

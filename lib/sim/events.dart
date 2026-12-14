@@ -2,7 +2,9 @@ import 'entities/character.dart';
 
 /// Sound effects the simulation asks for. Names match the web game's `sfx()` types and
 /// the files in assets/audio/sfx/. The sim queues them; the game layer plays and clears them.
-enum Sfx { shot, eshot, crash, hit, arrest, ping, zap, swish, alarm }
+/// [radio] is the walkie-talkie's static, for a message sent or coming in; [tune] is the
+/// tick of the radio's dial (played by the panel, not the sim).
+enum Sfx { shot, eshot, crash, hit, arrest, ping, zap, swish, alarm, radio, tune }
 
 /// A hit the player landed, shown as a small X for [life] seconds: blue for a stun
 /// (taser, baton), red if it killed, white otherwise. The kind is read from the target

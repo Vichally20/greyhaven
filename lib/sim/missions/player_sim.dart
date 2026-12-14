@@ -106,6 +106,16 @@ abstract class PlayerSim extends CombatSim {
     toast(bandages == 0 ? 'Bandaged. That was the last one' : 'Bandaged. $bandages left', 1.6);
   }
 
+  // ------------------------------------------------------------------ phase 3
+
+  /// Smarter criminals and unpredictable civilians: shields, barricades, tripwires, running
+  /// upstairs, the backup call, panicking, freezing and armed civilians. Off unless the
+  /// game turns it on (tests and the menu demo leave it off).
+  bool smart = false;
+
+  /// Turns them on; the raid also lays its tripwires and arms a civilian here.
+  void enableSmarts() => smart = true;
+
   // ------------------------------------------------------------------ shout
 
   /// Seconds before the next shout, and left of the "POLICE! DROP IT!" bubble.
@@ -126,6 +136,10 @@ abstract class PlayerSim extends CombatSim {
   /// line to the player), each with whether they already knew the player was there.
   List<(Character, bool aware)> hearShout() => const [];
 
+  /// Civilians who hear a shout (missions with unpredictable civilians): they get down,
+  /// get moving, or drop a gun.
+  void shoutCivilians() {}
+
   /// [e] heard the shout and gave up.
   void complied(Character e) {}
 
@@ -138,6 +152,7 @@ abstract class PlayerSim extends CombatSim {
     shoutCool = Shout.cooldown;
     shoutT = Shout.showTime;
     shouts++;
+    shoutCivilians();
     final heard = hearShout();
     var gave = 0;
     for (final (e, aware) in heard) {
@@ -148,7 +163,9 @@ abstract class PlayerSim extends CombatSim {
         defied(e);
       }
     }
-    if (heard.isNotEmpty && gave == 0) toast(heard.length == 1 ? 'They did not drop the gun' : 'Nobody dropped their gun', 1.4);
+    if (heard.isNotEmpty && gave == 0) {
+      toast(heard.length == 1 ? 'They did not drop the gun' : 'Nobody dropped their gun', 1.4);
+    }
   }
 
   /// A gun round from the player hit [e], who had already given up: unauthorized force.
@@ -198,8 +215,8 @@ abstract class PlayerSim extends CombatSim {
       final share = holdingBreath
           ? Scope.held
           : windedT > 0
-              ? Scope.windedShare
-              : 1.0;
+          ? Scope.windedShare
+          : 1.0;
       // two slow waves that never quite repeat
       final wave = 0.65 * math.sin(_swayT * 1.7) + 0.35 * math.sin(_swayT * 2.9 + 1.3);
       target = Scope.sway * share * wave;
@@ -258,12 +275,28 @@ abstract class PlayerSim extends CombatSim {
   /// [steerPlayer] with cover: slower and no sprint while crouched behind something, then
   /// snaps into or out of cover. Returns true when the player fires this step, including
   /// firing blind.
-  bool steer(double speed, double dt, void Function(Character) collide,
-      {double camX = 0, double camY = 0, double zoom = 1, bool canMove = true}) {
+  bool steer(
+    double speed,
+    double dt,
+    void Function(Character) collide, {
+    double camX = 0,
+    double camY = 0,
+    double zoom = 1,
+    bool canMove = true,
+  }) {
     final p = player, inCover = cover != null, sprint = input.sprint;
     if (inCover) input.sprint = false;
-    final firing = steerPlayer(p, input, inCover ? speed * Cover.crawl : speed, dt, collide,
-        camX: camX, camY: camY, zoom: zoom, canMove: canMove && !bandaging);
+    final firing = steerPlayer(
+      p,
+      input,
+      inCover ? speed * Cover.crawl : speed,
+      dt,
+      collide,
+      camX: camX,
+      camY: camY,
+      zoom: zoom,
+      canMove: canMove && !bandaging,
+    );
     input.sprint = sprint;
     tickCover(dt);
     return !bandaging && (firing || blindFiring);
@@ -340,7 +373,9 @@ abstract class PlayerSim extends CombatSim {
     final c = cover;
     if (c != null && identical(s, c.box)) {
       if (identical(b.owner, player)) return false;
-      if (leaning && math.sqrt(math.pow(player.x - b.x, 2) + math.pow(player.y - b.y, 2)) < Cover.openReach) return false;
+      if (leaning && math.sqrt(math.pow(player.x - b.x, 2) + math.pow(player.y - b.y, 2)) < Cover.openReach) {
+        return false;
+      }
     }
     if ((b.gun?.pierce ?? false) && matterOf(s) == Matter.wood) {
       if (!b.pierced.contains(s)) {
@@ -374,6 +409,7 @@ abstract class PlayerSim extends CombatSim {
     radioLog.add(line);
     if (radioLog.length > Radio.keep) radioLog.removeAt(0);
     radioSeq++;
+    if (who != 'You') sfx(Sfx.radio); // static as it comes in (your own send plays it once)
     if (urgent) toast(line.text, 2.2);
   }
 
@@ -381,9 +417,8 @@ abstract class PlayerSim extends CombatSim {
   void radioSay(Phrase p) {
     if (over || player.out) return;
     radioIn('You', p);
-    sfx(Sfx.ping);
     final (who, detail) = hearRadio(p);
-    radioIn(who, p, detail, true);
+    radioIn(who, p, detail, true); // its static covers your send and the answer
   }
 
   /// Whether [p] was a one-off favour already used here.
@@ -415,5 +450,4 @@ abstract class PlayerSim extends CombatSim {
 
   /// What's left, for "Status".
   String statusReport() => 'All quiet.';
-
 }

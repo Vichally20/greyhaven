@@ -11,6 +11,7 @@ import '../ui/menu/controls_editor.dart';
 import '../ui/menu/main_menu.dart';
 import '../sim/missions/subway.dart';
 import '../ui/overlays/mission_overlays.dart';
+import '../ui/overlays/radio_overlay.dart';
 import '../ui/overlays/raid_overlays.dart';
 import '../ui/overlays/subway_overlays.dart';
 import 'session.dart';
@@ -127,6 +128,20 @@ class _GrayhavenAppState extends State<GrayhavenApp> with WidgetsBindingObserver
                         builder: (context, ui, _) =>
                             ui == null ? const SizedBox.shrink() : RaidOverlays(ui: ui, onAction: _game.raidAction),
                       ),
+                    if (screen == Screen.playing)
+                      ValueListenableBuilder<RadioUi?>(
+                        valueListenable: _game.radioUi,
+                        builder: (context, ui, _) => ui == null
+                            ? const SizedBox.shrink()
+                            : RadioOverlay(
+                                session: _session,
+                                ui: ui,
+                                dial: _game.radioDial,
+                                onToggle: _game.toggleRadio,
+                                onTune: _game.radioTune,
+                                onPick: _game.radioPick,
+                              ),
+                      ),
                     if (screen == Screen.paused)
                       PausePanel(onResume: _game.resume, onQuit: () => _game.showMenu(MenuPanel.scenes)),
                     if (screen == Screen.ended)
@@ -137,8 +152,7 @@ class _GrayhavenAppState extends State<GrayhavenApp> with WidgetsBindingObserver
                         onNext: _game.nextMission,
                         onQuit: () => _game.showMenu(),
                       ),
-                    if (screen == Screen.menu)
-                      MainMenu(session: _session, thumbs: _game.thumbs, onStart: _game.start),
+                    if (screen == Screen.menu) MainMenu(session: _session, thumbs: _game.thumbs, onStart: _game.start),
                     if (screen == Screen.controls)
                       ControlsEditor(session: _session, onDone: () => _session.screen.value = Screen.menu),
                     if (PerfMeter.enabled)

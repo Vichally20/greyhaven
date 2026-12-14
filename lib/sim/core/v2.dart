@@ -6,9 +6,7 @@ import 'dart:math' as math;
 /// (Flame's Vector2 lives in the rendering layer).
 class V2 {
   V2(this.x, this.y);
-  V2.zero()
-      : x = 0,
-        y = 0;
+  V2.zero() : x = 0, y = 0;
 
   double x;
   double y;

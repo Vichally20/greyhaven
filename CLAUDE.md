@@ -6,7 +6,25 @@ list is the "Build breakdown" table in the Claude Doc "Future features"
 (https://claude.ai/artifact/CFFh5d7N63oecX4n4GqJeh), one row per feature, with a
 Status dropdown per row.
 
-## Phase 2: keep going until it is done
+## Phase 3: keep going until it is done
+
+Phase 2 is finished. On 2026-12-14 the user said to start phase 3 the same way: work
+through the phase 3 rows of the Build breakdown in table order, under the same rules as
+phase 2 below (what counts as finished, when to stop and ask, the report after each):
+
+1. Criminals moving together
+2. Smarter criminals (needs 1)
+3. Unpredictable civilians
+4. Command wheel (the Radio panel already has a phrase dial; agree how they differ)
+5. More tools
+6. Ranks and unlocks (its row needs Mission ratings, which were skipped: ask first)
+7. Perks (needs 6)
+8. Persistent squad (needs 6)
+9. Public trust and budget (needs Mission ratings: ask first)
+
+Stop only when every phase 3 row is Done or skipped by the user.
+
+## Phase 2 (finished)
 
 Work through the phase 2 rows of the Build breakdown table in table order:
 
@@ -44,7 +62,8 @@ seen on the emulator), then carry on with the next one.
 
 Mission ratings (S to D, phase 1) and Sound and darkness (phase 2 row 4) were skipped
 at the user's request. Do not build them unless asked; the phase 2 loop counts them as
-done.
+done. Checkpoints (phase 2 row 8) are not built either: the user decided that dying
+starts the mission over.
 
 ## Standing rules
 

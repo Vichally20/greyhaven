@@ -16,7 +16,18 @@ class Furniture extends Box {
   /// Furniture types made of wood (or softer). Everything else, and every wall, stops
   /// all rounds.
   static const woodTypes = {
-    'desk', 'counter', 'bench', 'cart', 'monitors', 'plant', 'sofa', 'table', 'bed', 'cabinet', 'crate', 'boxes',
+    'desk',
+    'counter',
+    'bench',
+    'cart',
+    'monitors',
+    'plant',
+    'sofa',
+    'table',
+    'bed',
+    'cabinet',
+    'crate',
+    'boxes',
   };
 
   /// Types you cannot take cover behind: the docks' water and the standoff's building.
@@ -41,8 +52,8 @@ class MapData {
     required this.walls,
     required this.furniture,
     required this.exit,
-  })  : solids = [...walls, ...furniture],
-        vision = [...walls, ...furniture.where((f) => f.tall)];
+  }) : solids = [...walls, ...furniture],
+       vision = [...walls, ...furniture.where((f) => f.tall)];
 
   factory MapData.fromJson(Map<String, dynamic> j) {
     double n(Object? v) => (v as num).toDouble();

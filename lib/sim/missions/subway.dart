@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../ai/smarts.dart';
 import '../combat/radio.dart';
 import '../combat/weapons.dart';
 import '../config/difficulty.dart';
@@ -56,23 +57,23 @@ class Ident {
 /// The wanted person and the bulletin about them (the web game's `SUBJECTS.kane`).
 class Subject {
   Subject.fromJson(Map<String, dynamic> j)
-      : name = j['name'] as String,
-        short = j['short'] as String,
-        title = j['title'] as String,
-        aka = (j['aka'] as List).cast<String>(),
-        dob = j['dob'] as String,
-        no = j['no'] as String,
-        addr = j['addr'] as String,
-        exp = j['exp'] as String,
-        look = j['look'] as String,
-        face = (j['face'] as Map).cast<String, dynamic>(),
-        items = (j['items'] as List).cast<String>(),
-        record = j['record'] as String,
-        decoys = [for (final d in j['decoys'] as List) (d as Map).cast<String, dynamic>()],
-        lastSeen = j['lastSeen'] as String,
-        notes = j['notes'] as String,
-        brief = j['brief'] as String,
-        hud = j['hud'] as String;
+    : name = j['name'] as String,
+      short = j['short'] as String,
+      title = j['title'] as String,
+      aka = (j['aka'] as List).cast<String>(),
+      dob = j['dob'] as String,
+      no = j['no'] as String,
+      addr = j['addr'] as String,
+      exp = j['exp'] as String,
+      look = j['look'] as String,
+      face = (j['face'] as Map).cast<String, dynamic>(),
+      items = (j['items'] as List).cast<String>(),
+      record = j['record'] as String,
+      decoys = [for (final d in j['decoys'] as List) (d as Map).cast<String, dynamic>()],
+      lastSeen = j['lastSeen'] as String,
+      notes = j['notes'] as String,
+      brief = j['brief'] as String,
+      hud = j['hud'] as String;
 
   final String name, short, title, dob, no, addr, exp, look, record, lastSeen, notes, brief, hud;
   final List<String> aka, items;
@@ -86,33 +87,31 @@ class Subject {
 /// seats, ticket machines, the kiosk, the train's measurements and the word lists.
 class SubwayLayout {
   SubwayLayout.fromJson(Map<String, dynamic> j)
-      : width = _n(j['width']),
-        height = _n(j['height']),
-        solids = [
-          for (final s in j['solids'] as List)
-            Furniture(_n(s[0]), _n(s[1]), _n(s[2]), _n(s[3]), s[4] as String, false),
-        ],
-        turnY = _n(j['turnY']),
-        platEdge = _n(j['platEdge']),
-        gates = [for (final g in j['gates'] as List) _n(g)],
-        exits = [for (final e in j['exits'] as List) V2(_n(e[0]), _n(e[1]))],
-        carLen = _n(j['train']['carLen']),
-        carGap = _n(j['train']['carGap']),
-        trainStopX = _n(j['train']['stopX']),
-        doorOffs = [for (final d in j['train']['doors'] as List) _n(d)],
-        seats = [for (final s in j['seats'] as List) V2(_n(s[0]), _n(s[1]))],
-        machines = [for (final s in j['machines'] as List) V2(_n(s[0]), _n(s[1]))],
-        kiosk = V2(_n(j['kiosk'][0]), _n(j['kiosk'][1])),
-        first = (j['first'] as List).cast<String>(),
-        last = (j['last'] as List).cast<String>(),
-        streets = (j['streets'] as List).cast<String>(),
-        months = (j['months'] as List).cast<String>(),
-        items = (j['items'] as List).cast<String>(),
-        looks = {
-          for (final e in (j['looks'] as Map<String, dynamic>).entries)
-            e.key: (e.value as Map).cast<String, dynamic>(),
-        },
-        subject = Subject.fromJson(j['subject'] as Map<String, dynamic>);
+    : width = _n(j['width']),
+      height = _n(j['height']),
+      solids = [
+        for (final s in j['solids'] as List) Furniture(_n(s[0]), _n(s[1]), _n(s[2]), _n(s[3]), s[4] as String, false),
+      ],
+      turnY = _n(j['turnY']),
+      platEdge = _n(j['platEdge']),
+      gates = [for (final g in j['gates'] as List) _n(g)],
+      exits = [for (final e in j['exits'] as List) V2(_n(e[0]), _n(e[1]))],
+      carLen = _n(j['train']['carLen']),
+      carGap = _n(j['train']['carGap']),
+      trainStopX = _n(j['train']['stopX']),
+      doorOffs = [for (final d in j['train']['doors'] as List) _n(d)],
+      seats = [for (final s in j['seats'] as List) V2(_n(s[0]), _n(s[1]))],
+      machines = [for (final s in j['machines'] as List) V2(_n(s[0]), _n(s[1]))],
+      kiosk = V2(_n(j['kiosk'][0]), _n(j['kiosk'][1])),
+      first = (j['first'] as List).cast<String>(),
+      last = (j['last'] as List).cast<String>(),
+      streets = (j['streets'] as List).cast<String>(),
+      months = (j['months'] as List).cast<String>(),
+      items = (j['items'] as List).cast<String>(),
+      looks = {
+        for (final e in (j['looks'] as Map<String, dynamic>).entries) e.key: (e.value as Map).cast<String, dynamic>(),
+      },
+      subject = Subject.fromJson(j['subject'] as Map<String, dynamic>);
 
   final double width, height, turnY, platEdge, carLen, carGap, trainStopX;
   final List<Furniture> solids;
@@ -128,14 +127,20 @@ class SubwayLayout {
 
   /// The station as an indoor map: the walls, and everything else as furniture.
   MapData toMap() => MapData(
-        name: 'subway',
-        width: width,
-        height: height,
-        worldHeight: height,
-        walls: [for (final s in solids) if (s.type == 'wall') s],
-        furniture: [for (final s in solids) if (s.type != 'wall') s],
-        exit: null,
-      );
+    name: 'subway',
+    width: width,
+    height: height,
+    worldHeight: height,
+    walls: [
+      for (final s in solids)
+        if (s.type == 'wall') s,
+    ],
+    furniture: [
+      for (final s in solids)
+        if (s.type != 'wall') s,
+    ],
+    exit: null,
+  );
 
   static double _n(Object? v) => (v as num).toDouble();
 }
@@ -144,23 +149,10 @@ enum PlanKind { go, wait, board, exit }
 
 /// One step of a commuter's plan: walk to (x, y), wait [t] seconds, board a train or leave.
 class PlanStep {
-  PlanStep.go(this.x, this.y)
-      : kind = PlanKind.go,
-        t = 0;
-  PlanStep.wait(this.t)
-      : kind = PlanKind.wait,
-        x = 0,
-        y = 0;
-  PlanStep.board()
-      : kind = PlanKind.board,
-        x = 0,
-        y = 0,
-        t = 0;
-  PlanStep.exit()
-      : kind = PlanKind.exit,
-        x = 0,
-        y = 0,
-        t = 0;
+  PlanStep.go(this.x, this.y) : kind = PlanKind.go, t = 0;
+  PlanStep.wait(this.t) : kind = PlanKind.wait, x = 0, y = 0;
+  PlanStep.board() : kind = PlanKind.board, x = 0, y = 0, t = 0;
+  PlanStep.exit() : kind = PlanKind.exit, x = 0, y = 0, t = 0;
 
   final PlanKind kind;
   final double x, y;
@@ -168,8 +160,9 @@ class PlanStep {
 }
 
 /// walk: following the plan. held: stopped by you, facing you. hands: showing their hands.
-/// flee: Kane running for it. arrested: Kane in cuffs.
-enum PersonState { walk, held, hands, flee, arrested }
+/// flee: Kane running for it. arrested: Kane in cuffs. panic: a commuter running for the
+/// nearest exit after Kane bolts (phase 3 "Unpredictable civilians").
+enum PersonState { walk, held, hands, flee, panic, arrested }
 
 /// A speech bubble.
 class Speech {
@@ -189,9 +182,16 @@ class FleeTarget {
 
 /// A commuter, or Kane himself ([criminal]).
 class Commuter extends Character {
-  Commuter(String type, double x, double y,
-      {required this.ident, required this.face, required this.items, required this.speed, super.anim})
-      : super(type, Team.civ, x, y, 2);
+  Commuter(
+    String type,
+    double x,
+    double y, {
+    required this.ident,
+    required this.face,
+    required this.items,
+    required this.speed,
+    super.anim,
+  }) : super(type, Team.civ, x, y, 2);
 
   bool criminal = false;
   PersonState state = PersonState.walk;
@@ -207,6 +207,10 @@ class Commuter extends Character {
 
   /// Asked to talk, ID checked, hands checked.
   bool talked = false, idChecked = false, handsChecked = false;
+
+  /// Walked on once when told to freeze; seconds left running in a panic.
+  bool ignored = false;
+  double panicT = 0;
 
   Ident ident;
   final Face face;
@@ -263,7 +267,11 @@ class SubwaySim extends IndoorSim {
   @override
   String statusReport() {
     final next = timeToTrain;
-    final train = next < 0 ? 'a train is in' : next == 0 ? 'a train is pulling in' : 'next train in ${next.ceil()} s';
+    final train = next < 0
+        ? 'a train is in'
+        : next == 0
+        ? 'a train is pulling in'
+        : 'next train in ${(next + 6).ceil()} s';
     return '$idsChecked IDs checked, ${time.floor()} s in, $train.';
   }
 
@@ -296,11 +304,13 @@ class SubwaySim extends IndoorSim {
     const looks = ['civ1', 'civ2', 'civ3', 'civ5', 'civ6', 'civ4'];
     for (var i = 0; i < 18; i++) {
       final conc = i < 9;
-      people.add(_commuter(
-        conc ? rand(300, 1950) : rand(250, 1950),
-        conc ? rand(110, 430) : rand(560, 850),
-        looks[i % looks.length],
-      ));
+      people.add(
+        _commuter(
+          conc ? rand(300, 1950) : rand(250, 1950),
+          conc ? rand(110, 430) : rand(560, 850),
+          looks[i % looks.length],
+        ),
+      );
     }
     // decoys who could pass for Kane at a glance
     final d = people.where((p) => p.type == subj.look).toList();
@@ -337,8 +347,7 @@ class SubwaySim extends IndoorSim {
     Difficulty difficulty = Difficulty.mid,
     Firearm firearm = Firearm.pistol,
     int? seed,
-  }) =>
-      SubwaySim(SubwayLayout.fromJson(json), difficulty: difficulty, firearm: firearm, seed: seed);
+  }) => SubwaySim(SubwayLayout.fromJson(json), difficulty: difficulty, firearm: firearm, seed: seed);
 
   final SubwayLayout layout;
   Subject get subject => layout.subject;
@@ -384,10 +393,10 @@ class SubwaySim extends IndoorSim {
 
   /// Seconds until the next train pulls in: 0 while one is arriving, -1 while one is in.
   double get timeToTrain => switch (train.state) {
-        TrainState.away => train.t,
-        TrainState.arriving => 0,
-        _ => -1,
-      };
+    TrainState.away => train.t,
+    TrainState.arriving => 0,
+    _ => -1,
+  };
 
   // ------------------------------------------------------------------ layout
 
@@ -418,9 +427,9 @@ class SubwaySim extends IndoorSim {
 
   /// The x of every train door.
   List<double> doorXs() => [
-        for (var c = 0; c < 4; c++)
-          for (final o in layout.doorOffs) train.x + c * (layout.carLen + layout.carGap) + o,
-      ];
+    for (var c = 0; c < 4; c++)
+      for (final o in layout.doorOffs) train.x + c * (layout.carLen + layout.carGap) + o,
+  ];
 
   double _nearestDoor(double x) {
     final ds = doorXs();
@@ -460,12 +469,16 @@ class SubwaySim extends IndoorSim {
       '${1 + (rng.next() * 28).floor()} ${rng.pick(layout.months)} ${2027 + (rng.next() * 5).floor()}',
     );
     final a = rng.pick(layout.items), b = rng.pick(layout.items);
-    final p = Commuter(lk, x, y,
-        ident: ident,
-        face: _randomFace(lk),
-        items: a == b ? [a] : [a, b],
-        speed: rand(70, 95),
-        anim: rng.next() * 3);
+    final p = Commuter(
+      lk,
+      x,
+      y,
+      ident: ident,
+      face: _randomFace(lk),
+      items: a == b ? [a] : [a, b],
+      speed: rand(70, 95),
+      anim: rng.next() * 3,
+    );
     newPlan(p);
     return p;
   }
@@ -524,7 +537,11 @@ class SubwaySim extends IndoorSim {
         PlanStep.board(),
       ];
     } else if (r < 0.82) {
-      p.plan = [PlanStep.go(layout.kiosk.x + rand(-50, 50), layout.kiosk.y + 12), PlanStep.wait(rand(3, 6)), PlanStep.exit()];
+      p.plan = [
+        PlanStep.go(layout.kiosk.x + rand(-50, 50), layout.kiosk.y + 12),
+        PlanStep.wait(rand(3, 6)),
+        PlanStep.exit(),
+      ];
     } else {
       p.plan = [PlanStep.exit()];
     }
@@ -541,7 +558,8 @@ class SubwaySim extends IndoorSim {
     t.t -= dt;
     switch (t.state) {
       case TrainState.away:
-        if (t.t <= 10 && t.t + dt > 10) radioIn('Dispatch', Phrase.status, 'Train arriving in 10 s.');
+        // 10 s before it is in, as the HUD counts (6 s of that is pulling in)
+        if (t.t <= 4 && t.t + dt > 4) radioIn('Dispatch', Phrase.status, 'Train in 10 s.');
         if (t.t <= 0) {
           t
             ..state = TrainState.arriving
@@ -634,6 +652,22 @@ class SubwaySim extends IndoorSim {
       }
       return;
     }
+    if (p.state == PersonState.panic) {
+      // running for the nearest exit; out of the station if it is open
+      final e = layout.exits.reduce((a, b) => p.distTo(a) <= p.distTo(b) ? a : b);
+      if (walkTo(p, e.x, e.y, p.speed * 1.9, dt) && !exitsLocked) {
+        p.gone = true;
+        return;
+      }
+      p.panicT -= dt;
+      if (p.panicT <= 0) {
+        p
+          ..state = PersonState.walk
+          ..route = null;
+        newPlan(p);
+      }
+      return;
+    }
     final dP = p.distTo(player);
     if (p.criminal) {
       if (p.state == PersonState.flee) return _kaneFlee(p, dt);
@@ -659,11 +693,9 @@ class SubwaySim extends IndoorSim {
       if (dP < 150 && p.nervousT <= 0 && !p.boarding) {
         p.nervousT = 4;
         p.plan.insert(
-            0,
-            PlanStep.go(
-              clampTo(p.x + (p.x - player.x) * 2.2, 260, 1940),
-              p.y < turnY ? rand(120, 420) : rand(560, 850),
-            ));
+          0,
+          PlanStep.go(clampTo(p.x + (p.x - player.x) * 2.2, 260, 1940), p.y < turnY ? rand(120, 420) : rand(560, 850)),
+        );
         p.route = null;
       }
     }
@@ -739,7 +771,9 @@ class SubwaySim extends IndoorSim {
         final nx = -dy / d, ny = dx / d;
         for (final side in const [1, -1, 2, -2]) {
           final sx = p.x + nx * 60 * side + dx / d * 30, sy = p.y + ny * 60 * side + dy / d * 30;
-          final blocked = layout.solids.any((r) => sx > r.x - 16 && sx < r.right + 16 && sy > r.y - 16 && sy < r.bottom + 16);
+          final blocked = layout.solids.any(
+            (r) => sx > r.x - 16 && sx < r.right + 16 && sy > r.y - 16 && sy < r.bottom + 16,
+          );
           if (!blocked) {
             route.insert(0, V2(sx, sy));
             break;
@@ -784,7 +818,9 @@ class SubwaySim extends IndoorSim {
         return;
       }
       k.gone = true;
-      _kaneEscaped(to.train ? 'He dived onto the train as the doors closed' : 'He ran up the stairs and out of the station');
+      _kaneEscaped(
+        to.train ? 'He dived onto the train as the doors closed' : 'He ran up the stairs and out of the station',
+      );
     }
   }
 
@@ -840,19 +876,40 @@ class SubwaySim extends IndoorSim {
       case 'freeze':
         _playerSay('Freeze!');
         if (crim && !p.fled && rng.next() < 0.45) return _kaneBolts(p);
+        if (smart && !crim && !p.ignored && rng.next() < Smarts.ignoreChance) {
+          // some just keep walking; asked again, they stop
+          p.ignored = true;
+          closeTalk();
+          p
+            ..state = PersonState.walk
+            ..holdT = 0;
+          say(p, rng.pick(const ["I'm late!", 'Not now, officer.', 'I have a train to catch!']));
+          return;
+        }
         p
           ..state = PersonState.hands
           ..holdT = 2.6;
         say(
-            p,
-            crim
-                ? 'Easy, officer. What is this about?'
-                : rng.pick(const ['Whoa! Okay, okay.', 'I did not do anything!', 'Is something wrong, officer?', 'I am just going to work!']));
+          p,
+          crim
+              ? 'Easy, officer. What is this about?'
+              : rng.pick(const [
+                  'Whoa! Okay, okay.',
+                  'I did not do anything!',
+                  'Is something wrong, officer?',
+                  'I am just going to work!',
+                ]),
+        );
       case 'id':
         _playerSay("Let's see some ID.");
         if (crim && !p.fled && _kaneAsked && rng.next() < 0.35) return _kaneBolts(p);
         if (crim) _kaneAsked = true;
-        say(p, crim ? 'Yeah... here.' : rng.pick(const ['Here you go.', 'Sure, one second.', 'Is this about my fare?', 'Of course.']));
+        say(
+          p,
+          crim
+              ? 'Yeah... here.'
+              : rng.pick(const ['Here you go.', 'Sure, one second.', 'Is this about my fare?', 'Of course.']),
+        );
         p
           ..state = PersonState.held
           ..holdT = 99;
@@ -883,6 +940,17 @@ class SubwaySim extends IndoorSim {
       ..fleeDelay = 0.45;
     say(k, '!', 1.5);
     toast('He is running! Stop him!', 2.2);
+    if (smart) {
+      // the crowd around him scatters for the exits
+      for (final p in people) {
+        if (p == k || p.gone || p.arrested || p == talkTo || p.distTo(k) > Smarts.crowdPanicRange) continue;
+        p
+          ..state = PersonState.panic
+          ..panicT = Smarts.panicTime
+          ..route = null;
+        say(p, rng.pick(const ['Aaah!', 'Watch out!', 'Move!']), 1.4);
+      }
+    }
     sfx(Sfx.alarm);
   }
 
@@ -976,10 +1044,11 @@ class SubwaySim extends IndoorSim {
     final k = kane;
     if (!k.gone && !k.arrested && (k.state == PersonState.flee || k.stun > 0) && k.distTo(p) < p.r + k.r + 6) {
       _catchKane(
-          k,
-          k.stun > 0
-              ? 'You cuffed ${subject.name} while he was stunned'
-              : 'You tackled ${subject.name} before he could get away');
+        k,
+        k.stun > 0
+            ? 'You cuffed ${subject.name} while he was stunned'
+            : 'You tackled ${subject.name} before he could get away',
+      );
     }
     _trainUpdate(dt);
     for (final c in [...people]) {
@@ -1015,8 +1084,17 @@ class SubwaySim extends IndoorSim {
     final tt = talkTo;
     if (tt != null && (tt.gone || tt.arrested || tt.state == PersonState.flee || tt.distTo(p) > 110)) closeTalk();
     near = talkTo == null && !over ? nearestPerson() : null;
-    cam.follow(p.x, p.y, p.ang, aimLead(110), dt,
-        minX: -40, maxX: layout.width + 40 - viewW, minY: -40, maxY: layout.height + 40 - viewH);
+    cam.follow(
+      p.x,
+      p.y,
+      p.ang,
+      aimLead(110),
+      dt,
+      minX: -40,
+      maxX: layout.width + 40 - viewW,
+      minY: -40,
+      maxY: layout.height + 40 - viewH,
+    );
     if (!over && (caught != null || escaped != null)) _end();
     input.clearOneShots();
   }

@@ -528,11 +528,12 @@ class HudPainter extends CustomPainter {
   /// The floor or yard, suspects left and hostages freed; squad pills; the minimap with
   /// floor tabs (raid) or Kovač's status (docks). Port of `raidHUD`.
   void _raid(Canvas canvas, RaidSim s, ViewRect view, Size size, double hx, double hy, double hpw) {
-    final all = s.allEnemies.toList(), done = all.where((e) => e.cuffed || e.dead).length;
-    final civs = s.allCivs.toList(), freed = civs.where((c) => c.state != CivState.kneel && !c.dead).length;
+    final all = s.allEnemies.where((e) => !s.hidden(e)).toList(), done = all.where((e) => e.cuffed || e.dead).length;
+    final civs = s.allCivs.toList(),
+        freed = civs.where((c) => c.state == CivState.flee || c.state == CivState.safe).length;
     final ox = hx + _healthW + 8;
     final lab = _t(
-      '${s.docks ? 'ASH BAY' : '${s.cur + 1}F'}  ·  SUSPECTS ${all.length - done}  ·  ${s.docks ? 'WORKERS' : 'CIVILIANS'} $freed/${civs.length}',
+      '${s.docks ? 'ASH BAY' : '${s.cur + 1}F'}  ·  SUSPECTS ${all.length - done}  ·  ${s.docks ? 'WORKERS' : 'CIVILIANS'} $freed/${s.civTotal}',
       GhColors.paper,
       15,
       FontWeight.w800,
@@ -686,7 +687,7 @@ class HudPainter extends CustomPainter {
     final vw = view.rect.width, vh = view.rect.height;
     // objectives
     final ox = hx + _healthW + 8;
-    final freed = s.hostages.where((h) => h.state != HostageState.kneel).length;
+    final freed = s.freed;
     final caught = s.robbers.where((r) => r.out).length;
     final goals = _t(
       'HOSTAGES $freed/${s.hostages.length}  ·  ROBBERS $caught/${s.robbers.length}',
@@ -720,7 +721,13 @@ class HudPainter extends CustomPainter {
     _box(canvas, ox, hy + 40, 112, 32);
     _p.color = s.alarm ? ((s.time * 3).floor() % 2 == 1 ? GhColors.red : const Color(0xFFC0392B)) : GhColors.green;
     canvas.drawCircle(Offset(ox + 16, hy + 56), 5, _p);
-    _left(canvas, _t(s.alarm ? 'ALARM' : 'UNSEEN', GhColors.paper, 13, FontWeight.w700), ox + 28, hy + 56.5);
+    final call = s.caller != null ? 'CALL ${s.callT.ceil()}s' : null;
+    _left(
+      canvas,
+      _t(call ?? (s.alarm ? 'ALARM' : 'UNSEEN'), call != null ? GhColors.red : GhColors.paper, 13, FontWeight.w700),
+      ox + 28,
+      hy + 56.5,
+    );
 
     // arrows at the screen edge toward hostages you have not freed yet
     final scx = view.ox + vw / 2;

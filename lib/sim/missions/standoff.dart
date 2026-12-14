@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../ai/fireteam.dart';
 import '../combat/faction.dart';
 import '../combat/radio.dart';
 import '../combat/shout.dart';
@@ -29,7 +30,7 @@ enum CoverState { hide, peek, aim, shoot }
 /// A robber or an allied officer in the standoff: hides behind cover, steps out to a
 /// peek spot, aims, fires a burst and ducks back. Fields of the web game's `makeChar`
 /// that `updateRobber` and `updateCop` use.
-class CoverFighter extends Character {
+class CoverFighter extends Character with TeamMember {
   CoverFighter(super.type, super.team, super.x, super.y, super.hp, {required this.spot, required this.t, super.anim});
 
   CoverSpot spot;
@@ -104,7 +105,7 @@ class StandoffLayout {
 /// bank's front while you and two officers hold the car park across a live street.
 /// Port of the web game's `newGame`, `updateRobber`, `updateCop`, `update`, `damage`
 /// and `endGame`.
-class StandoffSim extends PlayerSim {
+class StandoffSim extends PlayerSim with Fireteams {
   StandoffSim(this.layout, {super.difficulty, super.firearm, super.seed}) {
     player = Character('police', Team.cop, 640, 664, 100, anim: rng.next() * 3)..isPlayer = true;
     final rs = layout.robberSpots;
@@ -268,6 +269,34 @@ class StandoffSim extends PlayerSim {
     }
   }
 
+  // ------------------------------------------------------------------ fireteams
+
+  /// The crew behind the truck is one team; only the leader rule applies here (they hold
+  /// their cover, so there are no orders).
+  @override
+  Iterable<(int, List<TeamMember>)> teamPools() => [(0, robbers)];
+
+  @override
+  int get teamCap => robbers.length;
+
+  @override
+  bool get teamOrders => false;
+
+  @override
+  bool teamFighting(TeamMember e) => !e.out && !e.surrendered;
+
+  @override
+  bool teamSees(TeamMember e, Character foe) => true;
+
+  @override
+  bool teamOpenLine(V2 e, V2 at) => true;
+
+  @override
+  bool teamFree(double x, double y) => true;
+
+  @override
+  List<V2> teamRoute(TeamMember e, V2 to) => const [];
+
   // ------------------------------------------------------------------ radio
 
   /// Seconds left of "Need backup" (officers fire faster), "Cover me" (they shoot your
@@ -334,6 +363,7 @@ class StandoffSim extends PlayerSim {
       c.tickTimers(dt);
     }
     if (!p.out) _stepPlayer(dt);
+    stepTeams(dt);
     for (final r in robbers) {
       _robber(r, dt);
     }

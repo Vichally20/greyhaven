@@ -59,18 +59,18 @@ class ControlLayout {
   /// Where [id] sits by default on a [w] x [h] screen. The weapon button's default is
   /// the top-right corner, left of the sound and pause buttons.
   static Pt defaultCenter(ControlId id, double w, double h) => switch (id) {
-        ControlId.move => (x: 96, y: h - 96),
-        ControlId.aim => (x: w - 96, y: h - 96),
-        ControlId.shout => (x: 96, y: h - 238),
-        ControlId.breath => (x: 188, y: h - 196),
-        ControlId.blind => (x: w - 206, y: h - 206),
-        ControlId.bandage => (x: 196, y: h - 300),
-        ControlId.weapon => (x: w - 10 - 48 - 8 - 48 - 8 - weaponW / 2, y: 10 + weaponH / 2),
-        ControlId.enter => (x: w - 74, y: h - 252),
-        ControlId.brake => (x: w - 84, y: h - 84),
-        ControlId.exit => (x: w - 196, y: h - 78),
-        ControlId.radio => (x: w / 2, y: h - 40),
-      };
+    ControlId.move => (x: 96, y: h - 96),
+    ControlId.aim => (x: w - 96, y: h - 96),
+    ControlId.shout => (x: 96, y: h - 238),
+    ControlId.breath => (x: 188, y: h - 196),
+    ControlId.blind => (x: w - 206, y: h - 206),
+    ControlId.bandage => (x: 196, y: h - 300),
+    ControlId.weapon => (x: w - 10 - 48 - 8 - 48 - 8 - weaponW / 2, y: 10 + weaponH / 2),
+    ControlId.enter => (x: w - 74, y: h - 252),
+    ControlId.brake => (x: w - 84, y: h - 84),
+    ControlId.exit => (x: w - 196, y: h - 78),
+    ControlId.radio => (x: w / 2, y: h - 40),
+  };
 
   /// Where [id] sits on a [w] x [h] screen.
   Pt center(ControlId id, double w, double h) {
@@ -101,9 +101,8 @@ class ControlLayout {
   ControlLayout reset(ControlId id) => ControlLayout({...spots}..remove(id));
 
   /// Half the width and height [id] takes up at [sc].
-  static ({double hw, double hh}) halfSize(ControlId id, double sc) => id == ControlId.weapon
-      ? (hw: weaponW / 2 * sc, hh: weaponH / 2 * sc)
-      : (hw: id.radius * sc, hh: id.radius * sc);
+  static ({double hw, double hh}) halfSize(ControlId id, double sc) =>
+      id == ControlId.weapon ? (hw: weaponW / 2 * sc, hh: weaponH / 2 * sc) : (hw: id.radius * sc, hh: id.radius * sc);
 
   static Pt _clampIn(ControlId id, double x, double y, double w, double h, double sc) {
     final s = halfSize(id, sc);
@@ -112,8 +111,8 @@ class ControlLayout {
   }
 
   Map<String, dynamic> toJson() => {
-        for (final e in spots.entries) e.key.name: {'x': e.value.fx, 'y': e.value.fy, 's': e.value.scale},
-      };
+    for (final e in spots.entries) e.key.name: {'x': e.value.fx, 'y': e.value.fy, 's': e.value.scale},
+  };
 
   /// Reads a saved layout; anything unreadable is skipped, so a bad save never breaks
   /// the controls.

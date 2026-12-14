@@ -7,11 +7,14 @@ tools/reference/grayhaven_web.html). This script follows the same recipes offlin
   hit, zap, alarm      square wave       } pitch glides exponentially over 0.18 s,
   swish                sawtooth          } volume falls exponentially to 0.001 at 0.2 s,
   arrest, ping         triangle          } stopped at 0.22 s
+  radio                not in the web game: radio static (see radio_static)
+  tune                 not in the web game: a 60 ms tick of static as the radio dial clicks
 
 Volumes are baked in, so the game plays every file at volume 1. These are first versions
 to be replaced by better recordings later (see the design plan).
 
-Usage:  python tools/audio/make_sfx.py      (needs numpy and ffmpeg on the PATH)
+Usage:  python tools/audio/make_sfx.py [name ...]   (needs numpy and ffmpeg on the PATH;
+        names render just those sounds)
 """
 import math
 import pathlib
@@ -77,6 +80,46 @@ def tone(wave_type, f0, f1, g0):
     return w.reshape(-1, OVERSAMPLE).mean(axis=1)
 
 
+def highpass(x, cutoff, rate=RATE):
+    """A one-pole high-pass: takes the rumble out of the static."""
+    a = 1 / (1 + 2 * math.pi * cutoff / rate)
+    y = np.zeros_like(x)
+    prev_x = prev_y = 0.0
+    for i, xi in enumerate(x):
+        prev_y = a * (prev_y + xi - prev_x)
+        prev_x = xi
+        y[i] = prev_y
+    return y
+
+
+def radio_static(seed=7):
+    """A walkie-talkie keying up: a crackly burst of band-limited static (300 Hz to 3 kHz,
+    like a radio's speaker) that flutters in 4 to 22 ms grains, with a few sharp pops, and
+    a louder squelch tail that cuts off. About 0.42 s."""
+    n = int(RATE * 0.42)
+    rng = np.random.default_rng(seed)
+    hiss = highpass(lowpass(rng.random(n) * 2 - 1, 3000), 300)
+    hiss /= np.abs(hiss).max()
+    # the flutter: short grains at random levels
+    flutter = np.zeros(n)
+    i = 0
+    while i < n:
+        g = int(RATE * rng.uniform(0.004, 0.022))
+        flutter[i:i + g] = rng.uniform(0.25, 1.0)
+        i += g
+    flutter = np.convolve(flutter, np.ones(64) / 64, mode="same")  # no clicks between grains
+    # pops: single-sample spikes, rung through the band
+    pops = np.zeros(n)
+    for at in rng.integers(0, n - 200, 9):
+        pops[at] = rng.choice([-1, 1]) * rng.uniform(2, 4)
+    pops = lowpass(pops, 2500)
+    # the shape: quick key-up, a dip, then the squelch tail that ends hard
+    t = np.arange(n) / RATE
+    env = np.clip(t / 0.012, 0, 1) * (0.75 + 0.25 * np.cos(2 * math.pi * t / 0.42))
+    env *= np.where(t > 0.3, 1.35, 1.0) * np.clip((0.42 - t) / 0.02, 0, 1)
+    return (hiss * flutter + pops) * env * 0.16
+
+
 # name -> samples; numbers from the web game's sfx()
 SOUNDS = {
     "shot": lambda: noise_burst(0.16, 3, 2400, 0.32, 1),
@@ -88,6 +131,8 @@ SOUNDS = {
     "swish": lambda: tone("sawtooth", 420, 90, 0.12),
     "arrest": lambda: tone("triangle", 520, 880, 0.12),
     "ping": lambda: tone("triangle", 900, 90, 0.05),
+    "radio": radio_static,
+    "tune": lambda: highpass(noise_burst(0.06, 2, 3200, 0.1, 11), 500),
 }
 
 
@@ -100,10 +145,12 @@ def write_wav(path, samples):
         f.writeframes(pcm.tobytes())
 
 
-def main():
+def main(names):
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         for name, make in SOUNDS.items():
+            if names and name not in names:
+                continue
             wav = pathlib.Path(tmp) / f"{name}.wav"
             write_wav(wav, make())
             ogg = OUT / f"{name}.ogg"
@@ -115,4 +162,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    main(sys.argv[1:])

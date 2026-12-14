@@ -31,7 +31,8 @@ class PerfMeter {
     _acc += dt;
     if (dt * 1000 > _worstFrame) _worstFrame = dt * 1000;
     if (_acc < 0.5) return;
-    text.value = '${(_frames / _acc).toStringAsFixed(0)} fps · worst frame ${_worstFrame.toStringAsFixed(1)} ms · '
+    text.value =
+        '${(_frames / _acc).toStringAsFixed(0)} fps · worst frame ${_worstFrame.toStringAsFixed(1)} ms · '
         'sim ${(_simTotal / _frames).toStringAsFixed(2)} ms (max ${_simWorst.toStringAsFixed(2)})';
     _acc = _worstFrame = _simTotal = _simWorst = 0;
     _frames = 0;

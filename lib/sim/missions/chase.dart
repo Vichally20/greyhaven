@@ -835,7 +835,8 @@ class ChaseSim extends PlayerSim {
       final d = _hyp(g.x - pcar.x, g.y - pcar.y) / pxm;
       return 'Truck ${d.round()} m ahead of your car, ${g.control.round()}% control.';
     }
-    final free = runners.where((r) => !r.out && !r.escaped).length, caught = runners.where((r) => r.out && !r.dead).length;
+    final free = runners.where((r) => !r.out && !r.escaped).length,
+        caught = runners.where((r) => r.out && !r.dead).length;
     return '$free of the crew running, $caught in custody.';
   }
 

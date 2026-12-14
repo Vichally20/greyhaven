@@ -16,7 +16,10 @@ import 'weapons.dart';
 
 /// Hard-mode repositioning: [flank] finds a spot that sees the target from a new angle,
 /// [fallback] a spot further back that still covers it.
-enum TacticMode { flank, fallback }
+/// Moves a criminal makes: [flank] and [fallback] on Hard (or for a team), and for a team
+/// (phase 3 "Criminals moving together") [bound] up under covering fire, [retreat] in
+/// pairs, and [suppress] (stand and fire at your cover).
+enum TacticMode { flank, fallback, bound, retreat, suppress }
 
 /// Shared combat state and rules every mission uses: shooting, the player's weapons,
 /// rules of force (lethal vs non-lethal, surrender pressure), sparks, messages and sounds.
@@ -27,7 +30,7 @@ enum TacticMode { flank, fallback }
 /// uses the seeded [rng], so a mission replays identically in tests.
 abstract class CombatSim extends Simulation {
   CombatSim({this.difficulty = Difficulty.mid, this.firearm = Firearm.pistol, int? seed})
-      : rng = Rng(seed ?? DateTime.now().microsecondsSinceEpoch);
+    : rng = Rng(seed ?? DateTime.now().microsecondsSinceEpoch);
 
   final Rng rng;
   final Difficulty difficulty;
@@ -144,6 +147,10 @@ abstract class CombatSim extends Simulation {
   // ------------------------------------------------------------------ shooting
 
   /// Fires a bullet (or taser dart) from 24 px in front of [ch] at [ang] +/- [spread].
+  /// A gun went off at [ch] (anyone's; not the taser). Missions with civilians who can
+  /// panic listen here.
+  void onGunshot(Character ch) {}
+
   Bullet fire(Character ch, double ang, double spread, double dmg, {ShotKind kind = ShotKind.bullet}) {
     final taser = kind == ShotKind.taser;
     final a = ang + rand(-spread, spread), sp = taser ? taserSpeed : baseBulletSpeed;
@@ -159,6 +166,7 @@ abstract class CombatSim extends Simulation {
       kind: kind,
     );
     bullets.add(b);
+    if (!taser) onGunshot(ch);
     ch.fireT = taser ? 0.14 : 0.09;
     if (ch.isPlayer) {
       shots++;
@@ -233,7 +241,10 @@ abstract class CombatSim extends Simulation {
     final f = firearm;
     final steady = 1 - (1 - Handling.steadySpread) * (p.steadyT / Handling.steadyTime);
     final bloom = math.max(0.0, p.bloom - (time - (p.lastShotT ?? -9)) * 0.2);
-    return f.spread * steady + math.min(Handling.maxBloom, bloom) + p.suppression * Suppress.aimSpread + (p.armHit ? Wounds.armSpread : 0);
+    return f.spread * steady +
+        math.min(Handling.maxBloom, bloom) +
+        p.suppression * Suppress.aimSpread +
+        (p.armHit ? Wounds.armSpread : 0);
   }
 
   /// Starts a reload of the gun in the player's hand (R or the reload button).
@@ -341,7 +352,14 @@ abstract class CombatSim extends Simulation {
   Bullet? crimFire(Character e, double ang, [double extra = 0]) {
     if (pinned(e)) return null;
     final g = _gunOf(e);
-    return fire(e, ang, (g.spread + extra + e.suppression * Suppress.crimSpread + (e.armHit ? Wounds.crimArmSpread : 0)) * difficulty.spread * faction.spread, g.dmg * difficulty.dmg);
+    return fire(
+      e,
+      ang,
+      (g.spread + extra + e.suppression * Suppress.crimSpread + (e.armHit ? Wounds.crimArmSpread : 0)) *
+          difficulty.spread *
+          faction.spread,
+      g.dmg * difficulty.dmg,
+    );
   }
 
   // ------------------------------------------------------------------ wounds and armour
@@ -353,8 +371,8 @@ abstract class CombatSim extends Simulation {
     final place = roll < Wounds.legShare
         ? HitPlace.leg
         : roll < Wounds.legShare + Wounds.armShare
-            ? HitPlace.arm
-            : HitPlace.body;
+        ? HitPlace.arm
+        : HitPlace.body;
     switch (place) {
       case HitPlace.leg:
         if (!c.legHit) {

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../ai/crew_robber.dart';
+import '../ai/fireteam.dart';
 import '../combat/faction.dart';
 import '../combat/shout.dart';
 import '../combat/weapons.dart';
@@ -17,7 +18,7 @@ export 'mission_stats.dart';
 /// Holds the player's controls and the crew's rules of force, ported from `bankUpdate`,
 /// `bankHurt`, `arrest`, `bankGiveUp` and `alertNear`. Hostages, the vault and the alarm
 /// belong to the bank mission itself.
-abstract class CrewSim extends IndoorSim {
+abstract class CrewSim extends IndoorSim with Fireteams {
   CrewSim(super.map, {super.difficulty, super.firearm, super.seed});
 
   final List<CrewRobber> robbers = [];
@@ -30,6 +31,51 @@ abstract class CrewSim extends IndoorSim {
 
   @override
   String crewLine(Faction f) => f.holds('the bank');
+
+  // ------------------------------------------------------------------ fireteams
+
+  @override
+  Iterable<(int, List<TeamMember>)> teamPools() => [(0, robbers)];
+
+  @override
+  bool teamFighting(TeamMember e) {
+    final r = e as CrewRobber;
+    return r.alert && r.mode == RobberMode.combat && !r.out && !r.surrendered && r.stun <= 0;
+  }
+
+  @override
+  bool teamSees(TeamMember e, Character foe) => sees(e, foe);
+
+  @override
+  bool teamOpenLine(V2 e, V2 at) => !map.vision.any((q) => segRect(e.x, e.y, at.x, at.y, q));
+
+  @override
+  bool teamFree(double x, double y) => free(x, y);
+
+  @override
+  void teamCollide(Character c) => collide(c);
+
+  @override
+  void shieldFire(TeamMember e, double a, double dt) {
+    final r = e as CrewRobber;
+    r
+      ..aimT -= dt
+      ..shotT -= dt;
+    if (r.aimT <= 0 && r.shots > 0 && r.shotT <= 0) {
+      crimFire(r, a);
+      r
+        ..shots -= 1
+        ..shotT = r.gun!.cycle;
+    }
+    if (r.shots <= 0 && r.shotT <= 0) {
+      r
+        ..shots = crimBurst(r)
+        ..aimT = crimPause(r);
+    }
+  }
+
+  @override
+  List<V2> teamRoute(TeamMember e, V2 to) => findPath(e.x, e.y, to.x, to.y);
 
   /// Robbers cuffed before they ever noticed the player.
   int silent = 0;
@@ -71,17 +117,21 @@ abstract class CrewSim extends IndoorSim {
 
   @override
   List<(Character, bool)> hearShout() => [
-        for (final r in robbers)
-          if (!r.out && !r.surrendered && r.stun <= 0 && r.distTo(player) < Shout.range && sees(player, r)) (r, r.alert),
-      ];
+    for (final r in robbers)
+      if (!r.out && !r.surrendered && r.stun <= 0 && r.distTo(player) < Shout.range && sees(player, r)) (r, r.alert),
+  ];
 
   @override
-  void complied(Character e) => giveUp(e as CrewRobber, 'Robber dropped the gun and put their hands up. Cuff them');
+  void complied(Character e) {
+    letGo(e as CrewRobber);
+    giveUp(e, 'Robber dropped the gun and put their hands up. Cuff them');
+  }
 
   /// A robber who refuses has seen you now: they fight and the bank raises its alarm.
   @override
   void defied(Character e) {
     final r = e as CrewRobber;
+    letGo(r); // shouted at with a hostage: they let go and fight
     if (r.alert) return;
     r
       ..alert = true
@@ -105,6 +155,7 @@ abstract class CrewSim extends IndoorSim {
   /// Damage to a robber. Gun damage kills at 0 health; non-lethal damage makes them give up.
   void hurt(CrewRobber r, double dmg, {bool lethal = true}) {
     if (r.out || r.surrendered) return;
+    letGo(r);
     r.hp -= dmg;
     if (r.hp <= 0 && lethal) {
       killPerson(r);

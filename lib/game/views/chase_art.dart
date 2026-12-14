@@ -20,8 +20,7 @@ class CityArt {
   final ui.Image _road;
   final LinkedHashMap<(int, int), ui.Picture> _cells = LinkedHashMap();
 
-  late final Paint _asphalt = Paint()
-    ..shader = ui.ImageShader(_road, TileMode.repeated, TileMode.repeated, _halfScale);
+  late final Paint _asphalt = Paint()..shader = ui.ImageShader(_road, TileMode.repeated, TileMode.repeated, _halfScale);
 
   /// The noise image is baked at 2x and drawn at half size, so it stays crisp.
   static final Float64List _halfScale = Float64List.fromList([
@@ -36,7 +35,9 @@ class CityArt {
     final rec = ui.PictureRecorder();
     final g = Canvas(rec);
     g.drawRect(const Rect.fromLTWH(0, 0, 512, 512), Paint()..color = const Color(0xFF2C2D2F));
-    final r = math.Random(3), light = Paint()..color = const Color(0x0DFFFFFF), dark = Paint()..color = const Color(0x33000000);
+    final r = math.Random(3),
+        light = Paint()..color = const Color(0x0DFFFFFF),
+        dark = Paint()..color = const Color(0x33000000);
     for (var i = 0; i < 900; i++) {
       g.drawRect(Rect.fromLTWH(r.nextDouble() * 512, r.nextDouble() * 512, 4, 4), r.nextDouble() < 0.5 ? light : dark);
     }

@@ -35,14 +35,15 @@ Future<Map<String, ui.Image>> buildSceneThumbs(GrayhavenGame game) async {
 
   /// The world rectangle [src] of a background baked at [bk] times world size, filling the thumb.
   void crop(Canvas g, ui.Image bg, double bk, Rect src) => g.drawImageRect(
-        bg,
-        Rect.fromLTWH(src.left * bk, src.top * bk, src.width * bk, src.height * bk),
-        const Rect.fromLTWH(0, 0, tw, th),
-        Paint()..filterQuality = FilterQuality.medium,
-      );
+    bg,
+    Rect.fromLTWH(src.left * bk, src.top * bk, src.width * bk, src.height * bk),
+    const Rect.fromLTWH(0, 0, tw, th),
+    Paint()..filterQuality = FilterQuality.medium,
+  );
 
   /// A sprite at the web game's `drawSprite(key, x, y, a, scale)`.
-  void sprite(Canvas g, String key, double x, double y, double a, double scale) => game.characters.draw(g, key, x, y, a, 80 * scale);
+  void sprite(Canvas g, String key, double x, double y, double a, double scale) =>
+      game.characters.draw(g, key, x, y, a, 80 * scale);
 
   Future<void> next() => Future<void>.delayed(const Duration(milliseconds: 16));
 
@@ -62,7 +63,12 @@ Future<Map<String, ui.Image>> buildSceneThumbs(GrayhavenGame game) async {
     }
 
     fill(0, 0, 320, 180, 0xFF85827A);
-    for (final r in const [(0.0, 0.0, 120.0, 58.0), (170.0, 0.0, 150.0, 58.0), (0.0, 118.0, 120.0, 62.0), (170.0, 118.0, 150.0, 62.0)]) {
+    for (final r in const [
+      (0.0, 0.0, 120.0, 58.0),
+      (170.0, 0.0, 150.0, 58.0),
+      (0.0, 118.0, 120.0, 62.0),
+      (170.0, 118.0, 150.0, 62.0),
+    ]) {
       fill(r.$1, r.$2, r.$3, r.$4, 0xFF6F6E68);
     }
     fill(8, 6, 104, 46, 0xFF5F646B);
@@ -90,7 +96,12 @@ Future<Map<String, ui.Image>> buildSceneThumbs(GrayhavenGame game) async {
     }
     p
       ..blendMode = BlendMode.plus
-      ..shader = ui.Gradient.radial(const Offset(150, 98), 26, const [Color(0xB32E6BD2), Color(0x002E6BD2)], const [1 / 26, 1]);
+      ..shader = ui.Gradient.radial(
+        const Offset(150, 98),
+        26,
+        const [Color(0xB32E6BD2), Color(0x002E6BD2)],
+        const [1 / 26, 1],
+      );
     g.drawRect(const Rect.fromLTWH(120, 70, 60, 56), p);
   });
   await next();
@@ -115,7 +126,12 @@ Future<Map<String, ui.Image>> buildSceneThumbs(GrayhavenGame game) async {
     for (final x in const [40.0, 120.0, 200.0, 280.0]) {
       g.drawRect(Rect.fromLTWH(x, 156, 16, 4), p);
     }
-    for (final (x, y, key) in const [(90.0, 60.0, 'civ1/idle_1'), (150.0, 95.0, 'civ4/walk_3'), (230.0, 70.0, 'civ2/idle_1'), (190.0, 120.0, 'police/walk_2')]) {
+    for (final (x, y, key) in const [
+      (90.0, 60.0, 'civ1/idle_1'),
+      (150.0, 95.0, 'civ4/walk_3'),
+      (230.0, 70.0, 'civ2/idle_1'),
+      (190.0, 120.0, 'police/walk_2'),
+    ]) {
       sprite(g, key, x, y, rnd.nextDouble() * 6, 0.55);
     }
   });
@@ -127,7 +143,12 @@ Future<Map<String, ui.Image>> buildSceneThumbs(GrayhavenGame game) async {
   final raidBg = bakeRaidFloor(raid.floors[1], raid.stair!, 0.75);
   out['raid'] = thumb((g) {
     crop(g, raidBg, 0.75, const Rect.fromLTWH(380, 140, 800, 450));
-    for (final (x, y, key, a) in const [(120.0, 92.0, 'swat/aimwalk_3', 1.6), (86.0, 80.0, 'swat/walk_2', 1.4), (80.0, 112.0, 'swat/aim', 1.9), (250.0, 60.0, 'robber/aim', -1.5)]) {
+    for (final (x, y, key, a) in const [
+      (120.0, 92.0, 'swat/aimwalk_3', 1.6),
+      (86.0, 80.0, 'swat/walk_2', 1.4),
+      (80.0, 112.0, 'swat/aim', 1.9),
+      (250.0, 60.0, 'robber/aim', -1.5),
+    ]) {
       sprite(g, key, x, y, a, 0.6);
     }
   });

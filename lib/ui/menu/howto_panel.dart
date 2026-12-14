@@ -20,6 +20,7 @@ class HowtoPanel extends StatelessWidget {
         'Rounds cracking past rattle you (the view shakes, your aim spreads) and pin criminals down: a down arrow over them means they have ducked and stopped shooting. In the raid your squad moves up on them.',
         'Hits land in the body, legs or arms. A leg wound slows you, an arm wound spoils your aim and reloads: hold Bandage, standing still, to fix them. Armour plates (Loadout) take most of a body hit until they break.',
         'Cover: walk into a desk, counter, car or container to crouch behind it, hidden from the far side. Aim to lean out and shoot (you can be hit); hold Blind to fire over it without looking.',
+        'Radio: the walkie-talkie at the bottom centre blinks when a message comes in. Tap it for the last messages and a tuning dial with 12 phrases: turn the dial until the phrase you want is under the needle, then press Talk. Your squad, the officers beside you or dispatch answer, and act on what they can: backup, cover, holding fire, a medic\'s bandage and more.',
         'Controls, in the main menu: drag any button or stick to move it, tap it to change its size.',
       ],
     ),
@@ -31,6 +32,7 @@ class HowtoPanel extends StatelessWidget {
         'Space: handbrake. E: get in or out of the car.',
         'Q or 1, 2, 3: switch weapon. R: reload. G: shout. F: fire blind from cover. V (hold): bandage. P: pause.',
         'Raid: F follow, H hold, B breach, K kick, E open or go up, Z go down.',
+        'C: open or close the radio; while it is open, 1 to 9, 0, - and = send a phrase.',
       ],
     ),
     (

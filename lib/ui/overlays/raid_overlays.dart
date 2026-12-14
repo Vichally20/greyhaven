@@ -37,7 +37,8 @@ class RaidOverlays extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _SquadButton('Follow (F)', () => onAction('follow')),
-                  const SizedBox(width: 6),
+                  // room in the middle for the radio's walkie-talkie
+                  const SizedBox(width: 68),
                   _SquadButton('Hold (H)', () => onAction('hold')),
                 ],
               ),

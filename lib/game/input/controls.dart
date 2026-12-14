@@ -12,9 +12,7 @@ import 'control_layout.dart';
 /// One floating touch stick: it appears where the thumb lands, and its centre is dragged
 /// along when the thumb goes past the rim. Positions are logical screen px.
 class Stick {
-  Stick(this.id, this.ox, this.oy)
-      : x = ox,
-        y = oy;
+  Stick(this.id, this.ox, this.oy) : x = ox, y = oy;
 
   final int id;
   double ox, oy, x, y;
@@ -273,7 +271,8 @@ class Controls extends ChangeNotifier {
       ..stickM = sm
       ..brake = pressed.containsKey('brake')
       // hold breath: the on-screen button or Shift (a steady aim cannot sprint anyway)
-      ..holdBreath = pressed.containsKey('breath') || _held(keys, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight)
+      ..holdBreath =
+          pressed.containsKey('breath') || _held(keys, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight)
       // fire blind over cover: the on-screen button or F
       ..blind = pressed.containsKey('blind') || _held(keys, LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyF)
       // put on a bandage: the on-screen button or V, held

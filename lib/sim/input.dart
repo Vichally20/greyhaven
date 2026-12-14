@@ -97,8 +97,8 @@ bool steerPlayer(
   final k = steady
       ? Handling.aimSpeed
       : p.sprinting
-          ? Handling.sprintSpeed
-          : 1.0;
+      ? Handling.sprintSpeed
+      : 1.0;
   // wounds and armour slow you
   p.x += mx * speed * k * p.pace * dt;
   p.y += my * speed * k * p.pace * dt;

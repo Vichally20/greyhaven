@@ -151,7 +151,10 @@ ui.Image bakeDocks(RaidFloor f, V2 boat, SpriteAtlas vehicles, Map<String, (doub
   const bays = ['A', 'B', 'C', 'D', 'E'];
   for (var i = 0; i < bays.length; i++) {
     final tp = TextPainter(
-      text: TextSpan(text: 'BAY ${bays[i]}', style: const TextStyle(color: Color(0x2EF1EFE6), fontSize: 34, fontWeight: FontWeight.w800)),
+      text: TextSpan(
+        text: 'BAY ${bays[i]}',
+        style: const TextStyle(color: Color(0x2EF1EFE6), fontSize: 34, fontWeight: FontWeight.w800),
+      ),
       textDirection: TextDirection.ltr,
     )..layout();
     g.save();
@@ -170,9 +173,12 @@ ui.Image bakeDocks(RaidFloor f, V2 boat, SpriteAtlas vehicles, Map<String, (doub
     ..strokeWidth = 2;
   for (var i = 0; i < 70; i++) {
     final x = r() * w, y = 10 + r() * 120;
-    g.drawPath(Path()
-      ..moveTo(x, y)
-      ..quadraticBezierTo(x + 14, y - 4, x + 28, y), line);
+    g.drawPath(
+      Path()
+        ..moveTo(x, y)
+        ..quadraticBezierTo(x + 14, y - 4, x + 28, y),
+      line,
+    );
   }
   fill(0, 146, w, 10, const Color(0xFF8A8478));
   for (var x = 0.0; x < w; x += 60) {
@@ -188,13 +194,14 @@ ui.Image bakeDocks(RaidFloor f, V2 boat, SpriteAtlas vehicles, Map<String, (doub
   g.translate(1900, 70);
   p.color = const Color(0xFF1E2124);
   g.drawPath(
-      Path()
-        ..moveTo(-500, -58)
-        ..lineTo(380, -58)
-        ..quadraticBezierTo(470, 0, 380, 58)
-        ..lineTo(-500, 58)
-        ..close(),
-      p);
+    Path()
+      ..moveTo(-500, -58)
+      ..lineTo(380, -58)
+      ..quadraticBezierTo(470, 0, 380, 58)
+      ..lineTo(-500, 58)
+      ..close(),
+    p,
+  );
   fill(-490, -50, 860, 100, const Color(0xFF7A3A2A));
   for (var i = 0; i < 6; i++) {
     fill(-460.0 + i * 120, -40, 110, 36, _hex(cols[(i * 3) % cols.length]));
@@ -205,7 +212,10 @@ ui.Image bakeDocks(RaidFloor f, V2 boat, SpriteAtlas vehicles, Map<String, (doub
     fill(272.0 + i * 19, -30, 12, 8, const Color(0xFF2F5D8A));
   }
   final ship = TextPainter(
-    text: const TextSpan(text: 'MARISOL', style: TextStyle(color: Color(0xD9F1EFE6), fontSize: 22, fontWeight: FontWeight.w800)),
+    text: const TextSpan(
+      text: 'MARISOL',
+      style: TextStyle(color: Color(0xD9F1EFE6), fontSize: 22, fontWeight: FontWeight.w800),
+    ),
     textDirection: TextDirection.ltr,
   )..layout();
   g.save();
@@ -220,29 +230,42 @@ ui.Image bakeDocks(RaidFloor f, V2 boat, SpriteAtlas vehicles, Map<String, (doub
   g.translate(boat.x, 90);
   p.color = const Color(0xFFD8D4C8);
   g.drawPath(
-      Path()
-        ..moveTo(-90, -28)
-        ..lineTo(70, -28)
-        ..quadraticBezierTo(120, 0, 70, 28)
-        ..lineTo(-90, 28)
-        ..close(),
-      p);
+    Path()
+      ..moveTo(-90, -28)
+      ..lineTo(70, -28)
+      ..quadraticBezierTo(120, 0, 70, 28)
+      ..lineTo(-90, 28)
+      ..close(),
+    p,
+  );
   fill(-60, -18, 70, 36, const Color(0xFF2F5D8A));
   fill(-10, -14, 16, 28, const Color(0xFF99AADD));
   fill(-14, 28, 28, 60, const Color(0xFF6A5A42));
   p.color = const Color(0x40FFFFFF);
   g.drawPath(
-      Path()
-        ..moveTo(-90, -20)
-        ..lineTo(-160, -36)
-        ..lineTo(-160, 36)
-        ..lineTo(-90, 20)
-        ..close(),
-      p);
+    Path()
+      ..moveTo(-90, -20)
+      ..lineTo(-160, -36)
+      ..lineTo(-160, 36)
+      ..lineTo(-90, 20)
+      ..close(),
+    p,
+  );
   g.restore();
   drawCentredText(g, 'LAUNCH', boat.x, 132, 16, FontWeight.w700, const Color(0xFFF0C060));
   // floodlight pools
-  const lamps = [(600.0, 250.0), (1400.0, 250.0), (1800.0, 330.0), (300.0, 720.0), (1100.0, 720.0), (1900.0, 720.0), (600.0, 1120.0), (1400.0, 1120.0), (2150.0, 1120.0), (180.0, 1300.0)];
+  const lamps = [
+    (600.0, 250.0),
+    (1400.0, 250.0),
+    (1800.0, 330.0),
+    (300.0, 720.0),
+    (1100.0, 720.0),
+    (1900.0, 720.0),
+    (600.0, 1120.0),
+    (1400.0, 1120.0),
+    (2150.0, 1120.0),
+    (180.0, 1300.0),
+  ];
   for (final (x, y) in lamps) {
     p.shader = ui.Gradient.radial(Offset(x, y), 260, const [Color(0x47FFE6AA), Color(0x00FFE6AA)], const [10 / 260, 1]);
     g.drawRect(Rect.fromLTWH(x - 260, y - 260, 520, 520), p);
@@ -254,7 +277,10 @@ ui.Image bakeDocks(RaidFloor f, V2 boat, SpriteAtlas vehicles, Map<String, (doub
   }
   // the gate's sign is left-aligned at x 140 in the web game
   final gate = TextPainter(
-    text: const TextSpan(text: 'GATE 3', style: TextStyle(color: Color(0xFF5FD39A), fontSize: 16, fontWeight: FontWeight.w700)),
+    text: const TextSpan(
+      text: 'GATE 3',
+      style: TextStyle(color: Color(0xFF5FD39A), fontSize: 16, fontWeight: FontWeight.w700),
+    ),
     textDirection: TextDirection.ltr,
   )..layout();
   gate.paint(g, Offset(140, 1372 - gate.computeDistanceToActualBaseline(TextBaseline.alphabetic)));
@@ -271,7 +297,18 @@ ui.Image bakeDocks(RaidFloor f, V2 boat, SpriteAtlas vehicles, Map<String, (doub
         final size = carSizes[s.key];
         if (size == null) break;
         final scale = s.h / size.$2 * 1.02;
-        drawShadowedSprite(g, vehicles, s.key!, s.x + s.w / 2, s.y + s.h / 2, math.pi, size.$1 * scale, dx: 4, dy: 6, blur: 8);
+        drawShadowedSprite(
+          g,
+          vehicles,
+          s.key!,
+          s.x + s.w / 2,
+          s.y + s.h / 2,
+          math.pi,
+          size.$1 * scale,
+          dx: 4,
+          dy: 6,
+          blur: 8,
+        );
     }
   }
   // containers with corrugation, stacked look

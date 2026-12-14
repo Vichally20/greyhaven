@@ -14,8 +14,8 @@ enum Team { cop, robber, civ, hostage }
 /// or in the mission; this holds what the shared systems read and write.
 class Character extends V2 {
   Character(this.type, this.team, super.x, super.y, this.hp, {this.anim = 0})
-      : maxhp = hp,
-        ang = team == Team.robber ? math.pi : 0;
+    : maxhp = hp,
+      ang = team == Team.robber ? math.pi : 0;
 
   /// Sprite set: police, swat, robber, gunman, civ1...
   String type;

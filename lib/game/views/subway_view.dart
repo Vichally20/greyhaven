@@ -78,7 +78,10 @@ class SubwayView extends Component with HasGameReference<GrayhavenGame> {
       _text.clear();
     }
     return _text[key] = TextPainter(
-      text: TextSpan(text: s, style: TextStyle(color: c, fontSize: size, fontWeight: w, height: lineHeight)),
+      text: TextSpan(
+        text: s,
+        style: TextStyle(color: c, fontSize: size, fontWeight: w, height: lineHeight),
+      ),
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.center,
     )..layout(maxWidth: maxWidth ?? double.infinity);
@@ -120,11 +123,12 @@ class SubwayView extends Component with HasGameReference<GrayhavenGame> {
           ..color = const Color(0xFF5FD39A)
           ..strokeWidth = 2;
         canvas.drawPath(
-            Path()
-              ..moveTo(c.x + 12, c.y - 18)
-              ..lineTo(c.x + 15, c.y - 15)
-              ..lineTo(c.x + 20, c.y - 21),
-            _stroke);
+          Path()
+            ..moveTo(c.x + 12, c.y - 18)
+            ..lineTo(c.x + 15, c.y - 15)
+            ..lineTo(c.x + 20, c.y - 21),
+          _stroke,
+        );
       }
     }
 
@@ -168,12 +172,13 @@ class SubwayView extends Component with HasGameReference<GrayhavenGame> {
     _fill.color = const Color(0xF2F1EFE6);
     canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(bx, by, w, h), const Radius.circular(8)), _fill);
     canvas.drawPath(
-        Path()
-          ..moveTo(x - 6, by + h)
-          ..lineTo(x + 6, by + h)
-          ..lineTo(x, by + h + 8)
-          ..close(),
-        _fill);
+      Path()
+        ..moveTo(x - 6, by + h)
+        ..lineTo(x + 6, by + h)
+        ..lineTo(x, by + h + 8)
+        ..close(),
+      _fill,
+    );
     tp.paint(canvas, Offset(bx + w / 2 - tp.width / 2, by + 5));
   }
 }

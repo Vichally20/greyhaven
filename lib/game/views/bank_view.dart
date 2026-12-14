@@ -124,10 +124,15 @@ class BankView extends Component with HasGameReference<GrayhavenGame> {
       } else {
         key = frameKey(c);
       }
-      game.atlasFor(c, sim.faction).draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.isPlayer && c.out ? 0.45 : 1);
+      game
+          .atlasFor(c, sim.faction)
+          .draw(canvas, key, c.x, c.y, c.ang, charWidth, opacity: c.isPlayer && c.out ? 0.45 : 1);
     }
 
     for (final r in sim.robbers) {
+      _a.leaderCap(canvas, r);
+      _a.bark(canvas, r);
+      if (r.calling && !r.out) _a.bodyTag(canvas, r, 'ON THE PHONE', const Color(0xFFF0C060));
       _a.hitRing(canvas, r);
       _a.stun(canvas, r, sim.time);
       _a.pinnedMark(canvas, r);
@@ -178,6 +183,9 @@ class BankView extends Component with HasGameReference<GrayhavenGame> {
   static String _hostageFrame(Hostage h) {
     if (h.dead) return h.deadKey;
     if (h.state == HostageState.kneel) return '${h.type}/${(h.anim * 1.2).floor() % 2 == 1 ? 'up_2' : 'up'}';
+    if (h.state == HostageState.held) {
+      return h.moving ? '${h.type}/walk_${1 + (h.anim * 9).floor() % 8}' : '${h.type}/idle_1';
+    }
     if (h.moving) return '${h.type}/walk_${1 + (h.anim * 14).floor() % 8}';
     return '${h.type}/idle_1';
   }

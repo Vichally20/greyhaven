@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../app/session.dart';
 import '../services/audio_service.dart';
 import '../sim/combat/combat_sim.dart';
+import '../sim/ai/fireteam.dart';
 import '../sim/combat/faction.dart';
 import '../sim/combat/radio.dart';
 import '../sim/core/fixed_step.dart';
@@ -66,7 +67,9 @@ const double charScale = 1.1, carScale = 0.9;
 /// Menus and the HUD are Flutter widgets around it (see GrayhavenApp).
 class GrayhavenGame extends FlameGame {
   GrayhavenGame({required this.session, required this.audio, required this.controls})
-      : super(camera: CameraComponent.withFixedResolution(width: viewW, height: viewH));
+    : super(
+        camera: CameraComponent.withFixedResolution(width: viewW, height: viewH),
+      );
 
   final Session session;
   final AudioService audio;
@@ -88,7 +91,7 @@ class GrayhavenGame extends FlameGame {
 
   /// The atlas to draw [c] from: criminals wear [faction]'s clothes.
   SpriteAtlas atlasFor(Character c, Faction faction) =>
-      c.team == Team.robber ? crewAtlases[faction] ?? characters : characters;
+      c.team == Team.robber && !c.type.startsWith('civ') ? crewAtlases[faction] ?? characters : characters;
   late final SpriteAtlas vehicles;
   late final Map<String, dynamic> bankMap, standoffMap, chaseMap, subwayMap, raidMap, docksMap;
 
@@ -179,27 +182,15 @@ class GrayhavenGame extends FlameGame {
         s = st;
         view = StandoffView(st);
       case 'chase':
-        final c = ChaseSim.fromJson(
-          chaseMap,
-          difficulty: session.difficulty.value,
-          firearm: session.firearm.value,
-        );
+        final c = ChaseSim.fromJson(chaseMap, difficulty: session.difficulty.value, firearm: session.firearm.value);
         s = c;
         view = ChaseView(c);
       case 'bank':
-        final b = BankSim.fromJson(
-          bankMap,
-          difficulty: session.difficulty.value,
-          firearm: session.firearm.value,
-        );
+        final b = BankSim.fromJson(bankMap, difficulty: session.difficulty.value, firearm: session.firearm.value);
         s = b;
         view = BankView(b);
       case 'subway':
-        final sw = SubwaySim.fromJson(
-          subwayMap,
-          difficulty: session.difficulty.value,
-          firearm: session.firearm.value,
-        );
+        final sw = SubwaySim.fromJson(subwayMap, difficulty: session.difficulty.value, firearm: session.firearm.value);
         s = sw;
         view = SubwayView(sw);
       case 'raid' || 'docks':
@@ -229,6 +220,9 @@ class GrayhavenGame extends FlameGame {
       session.held.value = _lastHeld = s.player.weapon;
       s.wear(session.armour.value);
       s.rollFaction(); // who the criminals are this time, named in a message
+      if (s is Fireteams) s.formTeams(); // they fight in teams under a leader
+      // smarter criminals and unpredictable civilians (phase 3)
+      s.enableSmarts();
       _lastPains = 0;
       _wasDown = false;
       session.ammo.value = (mag: s.ammo.mag, size: s.firearm.mag, spare: s.ammo.reserve, reloading: false);
@@ -239,11 +233,13 @@ class GrayhavenGame extends FlameGame {
       ..reset()
       ..buttons = const []
       ..aimAllowed = true
-      ..missionKey = _missionKeys(s is SubwaySim
-          ? _subwayKey
-          : s is RaidSim
-              ? _raidKey
-              : null)
+      ..missionKey = _missionKeys(
+        s is SubwaySim
+            ? _subwayKey
+            : s is RaidSim
+            ? _raidKey
+            : null,
+      )
       ..enabled = true;
     _radioOpen = false;
     _radioSeen = 0;
@@ -274,7 +270,6 @@ class GrayhavenGame extends FlameGame {
     controls.enabled = true;
     session.screen.value = Screen.playing;
   }
-
 
   void _clearWorld() {
     world.removeAll(world.children.toList());
@@ -383,10 +378,21 @@ class GrayhavenGame extends FlameGame {
     refreshRadioUi();
   }
 
+  /// The phrase the radio's dial is tuned to; it stays there between uses.
+  int radioDial = 0;
+
+  /// The dial clicked onto phrase [i]: a tick of static and a light buzz.
+  void radioTune(int i) {
+    radioDial = i;
+    if (!session.muted.value) audio.play(Sfx.tune.name);
+    HapticFeedback.selectionClick();
+  }
+
   /// Sends [p] and closes the panel.
   void radioPick(Phrase p) {
     final s = sim;
     if (s is! PlayerSim || s.over) return;
+    radioDial = p.index;
     s.radioSay(p);
     _radioOpen = false;
     refreshRadioUi();
@@ -396,7 +402,10 @@ class GrayhavenGame extends FlameGame {
   /// Publishes the radio's state, only when it changed.
   void refreshRadioUi() {
     final s = sim;
-    if (s is! PlayerSim || s.over || (s is ChaseSim && s.demo)) {
+    // hidden in the menu demo and behind the subway's bulletin and the raid's panels
+    final covered = (s is SubwaySim && s.modal) || (s is RaidSim && raidUi.value?.panel != null);
+    if (s is! PlayerSim || s.over || (s is ChaseSim && s.demo) || covered) {
+      _radioOpen = false;
       if (radioUi.value != null) radioUi.value = null;
       return;
     }
@@ -420,9 +429,18 @@ class GrayhavenGame extends FlameGame {
       (k) => _radioKey(k) || (scene?.call(k) ?? false);
 
   static const _phraseKeys = [
-    LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4,
-    LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
-    LogicalKeyboardKey.digit9, LogicalKeyboardKey.digit0, LogicalKeyboardKey.minus, LogicalKeyboardKey.equal,
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+    LogicalKeyboardKey.digit0,
+    LogicalKeyboardKey.minus,
+    LogicalKeyboardKey.equal,
   ];
 
   bool _radioKey(LogicalKeyboardKey k) {
@@ -474,7 +492,11 @@ class GrayhavenGame extends FlameGame {
     final s = sim;
     if (s is! SubwaySim || s.over) return false;
     var used = true;
-    final say = {LogicalKeyboardKey.digit1: 'freeze', LogicalKeyboardKey.digit2: 'id', LogicalKeyboardKey.digit3: 'hands'};
+    final say = {
+      LogicalKeyboardKey.digit1: 'freeze',
+      LogicalKeyboardKey.digit2: 'id',
+      LogicalKeyboardKey.digit3: 'hands',
+    };
     if (s.talkTo != null && s.idFor == null && say.containsKey(k)) {
       s.sayChoice(say[k]!);
     } else if (k == LogicalKeyboardKey.keyT && s.near != null && !s.modal) {
@@ -538,7 +560,10 @@ class GrayhavenGame extends FlameGame {
     final c = controls, want = _footButtons(s);
     final have = c.buttons;
     if (have.length == want.length &&
-        [for (var i = 0; i < want.length; i++) have[i].id == want[i].id && have[i].x == want[i].x && have[i].y == want[i].y && have[i].r == want[i].r].every((x) => x)) {
+        [
+          for (var i = 0; i < want.length; i++)
+            have[i].id == want[i].id && have[i].x == want[i].x && have[i].y == want[i].y && have[i].r == want[i].r,
+        ].every((x) => x)) {
       return;
     }
     c.buttons = want;
@@ -577,7 +602,9 @@ class GrayhavenGame extends FlameGame {
           _lastHeld = w;
           final a = s.ammo;
           // no ammo readout or Reload button while driving
-          session.ammo.value = s is ChaseSim && s.inCar ? null : (mag: a.mag, size: a.gun.mag, spare: a.reserve, reloading: a.reloading);
+          session.ammo.value = s is ChaseSim && s.inCar
+              ? null
+              : (mag: a.mag, size: a.gun.mag, spare: a.reserve, reloading: a.reloading);
         }
         _checkEnd(s, dt);
       }

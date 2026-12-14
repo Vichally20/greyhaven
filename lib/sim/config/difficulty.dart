@@ -38,7 +38,8 @@ enum Difficulty {
   ),
   hard(
     label: 'Hard',
-    blurb: 'Most carry rifles and shoot straight. They share what they see, hold doorways, flank and fall back as a team.',
+    blurb:
+        'Most carry rifles and shoot straight. They share what they see, hold doorways, flank and fall back as a team.',
     spread: 0.8,
     react: 0.75,
     dmg: 1.1,
